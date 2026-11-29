@@ -2474,6 +2474,52 @@ class Prefs extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// MoRealm v2.3-style footer edge inset. When enabled the footer stops
+  /// stacking the reader's horizontal margin on top of the slot margin and
+  /// hugs the screen edge instead (8dp, widened on gesture-nav devices so
+  /// rounded corners cannot clip it). Disable to keep the legacy margins.
+  bool get footerEdgeInset => prefs.getBool('footerEdgeInset') ?? true;
+
+  set footerEdgeInset(bool value) {
+    prefs.setBool('footerEdgeInset', value);
+    notifyListeners();
+  }
+
+  /// Whether the EPUB reader preserves authored decorations (coloured boxes,
+  /// per-side borders, inline character colours, drop caps). Unlike
+  /// useBookStyles this covers visual decoration only and leaves the user's
+  /// font size / leading / paragraph spacing controls in charge.
+  bool get respectAuthoredDecorations =>
+      prefs.getBool('respectAuthoredDecorations') ?? true;
+
+  set respectAuthoredDecorations(bool value) {
+    prefs.setBool('respectAuthoredDecorations', value);
+    notifyListeners();
+  }
+
+  /// slot key ("header.left", "footer.right", ...) -> '|'-separated
+  /// ReadingInfoEnum names. Deliberately kept outside the freezed
+  /// ReadingInfoModel: old exports stay valid, no code generation is needed,
+  /// and a slot without an entry simply keeps its single enum value.
+  Map<String, String> get readingInfoCombos {
+    final raw = prefs.getString('readingInfoCombos');
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const {};
+      return decoded.map(
+        (key, value) => MapEntry(key.toString(), value.toString()),
+      );
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  set readingInfoCombos(Map<String, String> combos) {
+    prefs.setString('readingInfoCombos', jsonEncode(combos));
+    notifyListeners();
+  }
+
   ReadingInfoModel get readingInfo {
     String? readingInfoJson = prefs.getString('readingInfo');
     if (readingInfoJson == null) {

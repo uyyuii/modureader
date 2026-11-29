@@ -395,6 +395,127 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
       );
     }
 
+    /// MoRealm v2.3-style slot editor: pick a position, then toggle as many
+    /// fields as needed. Stored in a plain preference map so the freezed
+    /// ReadingInfoModel and all existing exports stay untouched.
+    void showPageInfoComboDialog(BuildContext context, StateSetter refresh) {
+      const slotKeys = [
+        'header.left', 'header.center', 'header.right',
+        'footer.left', 'footer.center', 'footer.right',
+      ];
+      const slotLabels = ['顶部左', '顶部中', '顶部右', '底部左', '底部中', '底部右'];
+      const options = [
+        ReadingInfoEnum.chapterTitle,
+        ReadingInfoEnum.chapterPageProgress,
+        ReadingInfoEnum.bookPageNumber,
+        ReadingInfoEnum.bookProgress,
+        ReadingInfoEnum.bookRemainingPages,
+        ReadingInfoEnum.chapterProgress,
+        ReadingInfoEnum.battery,
+        ReadingInfoEnum.batteryAndTime,
+        ReadingInfoEnum.time,
+      ];
+
+      final combos = Map<String, String>.from(Prefs().readingInfoCombos);
+      var selectedSlot = slotKeys.firstWhere(
+        (key) => combos.containsKey(key),
+        orElse: () => slotKeys.last,
+      );
+
+      Widget dialog(BuildContext dialogContext) {
+        return StatefulBuilder(builder: (context, setDialogState) {
+          final tokens = combos[selectedSlot]?.split('|') ?? const <String>[];
+          return AlertDialog(
+            title: Text(ModuStrings.text(context, '多内容槽', 'Multi-field slots')),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(ModuStrings.text(context, '显示位置', 'Position')),
+                  Wrap(
+                    children: [
+                      for (var i = 0; i < slotKeys.length; i++)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6, top: 8),
+                          child: ChoiceChip(
+                            label: Text(slotLabels[i]),
+                            selected: selectedSlot == slotKeys[i],
+                            onSelected: (_) =>
+                                setDialogState(() => selectedSlot = slotKeys[i]),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Text(ModuStrings.text(
+                      context, '显示内容（可多选）', 'Fields (multiple)')),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    children: [
+                      for (final option in options)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6, top: 8),
+                          child: FilterChip(
+                            label: Text(option.getL10n(context)),
+                            selected: tokens.contains(option.name),
+                            onSelected: (_) => setDialogState(() {
+                              final next = tokens.toList();
+                              if (next.contains(option.name)) {
+                                next.remove(option.name);
+                              } else {
+                                next.add(option.name);
+                              }
+                              if (next.isEmpty) {
+                                combos.remove(selectedSlot);
+                              } else {
+                                combos[selectedSlot] = options
+                                    .map((field) => field.name)
+                                    .where((name) => next.contains(name))
+                                    .join('|');
+                              }
+                            }),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    ModuStrings.text(
+                        context,
+                        '留空表示使用该位置原来的单项设置。',
+                        'Leave empty to keep the original single field for this slot.'),
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: Text(
+                    MaterialLocalizations.of(dialogContext).cancelButtonLabel),
+              ),
+              TextButton(
+                onPressed: () {
+                  Prefs().readingInfoCombos = combos;
+                  refresh(() {});
+                  epubPlayerKey.currentState?.changeReadingInfo();
+                  Navigator.pop(dialogContext);
+                },
+                child:
+                    Text(MaterialLocalizations.of(dialogContext).okButtonLabel),
+              ),
+            ],
+          );
+        });
+      }
+
+      showReaderDialog<void>(context: context, builder: dialog);
+    }
+
     Widget readingInfo() {
       return StatefulBuilder(
         builder: (context, setState) {
@@ -656,6 +777,30 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                 onChanged: (section) {
                   updateReadingInfo(readingInfo.copyWith(footer: section));
                 },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(ModuStrings.text(context, '页脚贴边', 'Hug footer to edge')),
+                subtitle: Text(ModuStrings.text(
+                    context,
+                    '开启后忽略上面的左右边距，贴近屏幕边缘',
+                    'Ignore the left/right margins above and hug the screen edge')),
+                value: Prefs().footerEdgeInset,
+                onChanged: (value) {
+                  setState(() => Prefs().footerEdgeInset = value);
+                  epubPlayerKey.currentState?.changeReadingInfo();
+                },
+              ),
+              ListTile(
+                key: const ValueKey('reading-info-multi-slot'),
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.view_column_outlined),
+                title: Text(ModuStrings.text(context, '多内容槽', 'Multi-field slots')),
+                subtitle: Text(ModuStrings.text(context,
+                    '在同一位置组合多项信息，如时间与页码',
+                    'Combine several fields in one slot, e.g. time and page')),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => showPageInfoComboDialog(context, setState),
               ),
             ],
           );

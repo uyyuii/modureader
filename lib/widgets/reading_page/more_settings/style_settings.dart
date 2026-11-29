@@ -8,6 +8,7 @@ import 'package:anx_reader/l10n/modu_strings.dart';
 import 'package:anx_reader/models/book_style.dart';
 import 'package:anx_reader/page/reading_page.dart';
 import 'package:anx_reader/widgets/icon_and_text.dart';
+import 'package:anx_reader/widgets/reading_page/style_widget.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:icons_plus/icons_plus.dart';
@@ -611,6 +612,55 @@ class _StyleSettingsState extends State<StyleSettings> {
       return StatefulBuilder(
         builder: (BuildContext context, StateSetter setState) => Column(
           children: [
+            // Core typography controls live in the quick panel only. Keep them
+            // here too so the full settings sheet is self-contained and the
+            // preview below has sliders sharing the same setState scope.
+            ReaderSettingAvailability(
+                enabled: !_document && !Prefs().useBookStyles,
+                child: StyleSlider(
+                  icon: Icons.format_size,
+                  label: L10n.of(context).readingPageFontSize,
+                  value: bookStyle.fontSize,
+                  min: 0.5,
+                  max: 3.0,
+                  divisions: 25,
+                  labelFormatter: (v) => v.toStringAsFixed(2),
+                  onChanged: (v) {
+                    setState(() => bookStyle.fontSize = v);
+                    _saveBookStyle(bookStyle);
+                  },
+                )),
+            ReaderSettingAvailability(
+                enabled: !_document && !Prefs().useBookStyles,
+                child: StyleSlider(
+                  icon: Icons.line_weight,
+                  label: L10n.of(context).readingPageLineSpacing,
+                  value: bookStyle.lineHeight,
+                  min: 0,
+                  max: 3,
+                  divisions: 10,
+                  labelFormatter: (v) => v.toStringAsFixed(1),
+                  onChanged: (v) {
+                    setState(() => bookStyle.lineHeight = v);
+                    _saveBookStyle(bookStyle);
+                  },
+                )),
+            ReaderSettingAvailability(
+                enabled: !_document && !Prefs().useBookStyles,
+                child: StyleSlider(
+                  icon: Icons.height,
+                  label: L10n.of(context).readingPageParagraphSpacing,
+                  value: bookStyle.paragraphSpacing,
+                  min: 0,
+                  max: 5,
+                  divisions: 10,
+                  labelFormatter: (v) => v.toStringAsFixed(1),
+                  onChanged: (v) {
+                    setState(() => bookStyle.paragraphSpacing = v);
+                    _saveBookStyle(bookStyle);
+                  },
+                )),
+            TypographyPreview(bookStyle: bookStyle, document: _document),
             ReaderSettingAvailability(
                 enabled: !_document,
                 child: indentPresets(bookStyle, setState)),
@@ -637,12 +687,30 @@ class _StyleSettingsState extends State<StyleSettings> {
       );
     }
 
+    final decorateSwitch = SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      title:
+          Text(ModuStrings.text(context, '保留原书装饰', 'Keep authored decorations')),
+      subtitle: Text(ModuStrings.text(
+          context,
+          '彩色盒、边框、字符底色、首字下沉',
+          'Coloured boxes, borders, inline colours, drop caps')),
+      value: Prefs().respectAuthoredDecorations,
+      onChanged: _document
+          ? null
+          : (value) {
+              setState(() => Prefs().respectAuthoredDecorations = value);
+              epubPlayerKey.currentState?.changeStyle(Prefs().bookStyle);
+            },
+    );
+
     if (!widget.readerMenu) {
       return Container(
         padding: const EdgeInsets.all(8),
         child: Column(children: [
           ReaderSettingAvailability(
               enabled: !_document, child: useBookStylesSwitch()),
+          ReaderSettingAvailability(enabled: !_document, child: decorateSwitch),
           const Divider(),
           sliders(),
           const SizedBox(height: 16),
@@ -657,9 +725,17 @@ class _StyleSettingsState extends State<StyleSettings> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ReaderMenuGroup(
-              padding: const EdgeInsets.all(12),
-              child: ReaderSettingAvailability(
-                  enabled: !_document, child: useBookStylesSwitch())),
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ReaderSettingAvailability(
+                    enabled: !_document, child: useBookStylesSwitch()),
+                ReaderSettingAvailability(
+                    enabled: !_document, child: decorateSwitch),
+              ],
+            ),
+          ),
           ReaderMenuGroup(padding: const EdgeInsets.all(12), child: sliders()),
           ReaderMenuGroup(
               padding: const EdgeInsets.all(12), child: textAlignment()),

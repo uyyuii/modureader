@@ -113,6 +113,9 @@ class EpubPlayer extends ConsumerStatefulWidget {
   final Function onLoadEnd;
   final List<ReadTheme> initialThemes;
   final Function updateParent;
+  /// Center tap opens the full settings sheet directly instead of the
+  /// two-step toolbar -> quick panel -> gear path.
+  final VoidCallback? onCenterSettingsTap;
 
   const EpubPlayer(
       {super.key,
@@ -121,7 +124,8 @@ class EpubPlayer extends ConsumerStatefulWidget {
       this.cfi,
       required this.onLoadEnd,
       required this.initialThemes,
-      required this.updateParent});
+      required this.updateParent,
+      this.onCenterSettingsTap});
 
   @override
   ConsumerState<EpubPlayer> createState() => EpubPlayerState();
@@ -893,6 +897,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
         customHighlightRules: ${jsonEncode(Prefs().customHighlightRulesForBook(cssBookKey))},
         customCSSEnabled: ${Prefs().customCssSelection(cssBookKey).enabled},
         useBookStyles: ${Prefs().useBookStyles},
+        respectDecorations: ${Prefs().respectAuthoredDecorations},
         cssOverrides: ${jsonEncode(style.cssOverrides)},
         headingFontSize: ${style.headingFontSize},
         textSpacingTrim: ${style.textSpacingTrim},
@@ -1583,7 +1588,14 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
         nextPage();
         break;
       case PageTurningType.menu:
-        widget.showOrHideAppBarAndBottomBar(true);
+        // The exact center is the natural "settings" gesture. Keep the old
+        // toolbar for the top/bottom middle cells so the menu entry remains
+        // reachable, and leave all six page-turn cells untouched.
+        if (part == 4 && widget.onCenterSettingsTap != null) {
+          widget.onCenterSettingsTap!.call();
+        } else {
+          widget.showOrHideAppBarAndBottomBar(true);
+        }
         break;
       case PageTurningType.none:
         break;
@@ -2948,17 +2960,53 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
       height: 1.2,
     );
 
+    // A slot can carry several fields, mirroring MoRealm's v2.3 "a|b|c" token
+    // config. The combo map lives outside ReadingInfoModel so this stays
+    // backward compatible with every exported theme.
+    Widget slotWidget(String key, ReadingInfoEnum primary, TextStyle style) {
+      final combo = Prefs().readingInfoCombos[key];
+      if (combo == null || combo.isEmpty) return getWidget(primary, style);
+      final parts = <Widget>[];
+      for (final token in combo.split('|')) {
+        final name = token.trim();
+        if (name.isEmpty) continue;
+        final value = ReadingInfoEnum.values.firstWhere(
+          (field) => field.name == name,
+          orElse: () => ReadingInfoEnum.none,
+        );
+        if (value == ReadingInfoEnum.none) continue;
+        if (parts.isNotEmpty) parts.add(const SizedBox(width: 4));
+        parts.add(Flexible(child: getWidget(value, style)));
+      }
+      if (parts.isEmpty) return getWidget(primary, style);
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: parts,
+      );
+    }
+
     List<Widget> headerWidgets = [
-      getWidget(readingInfo.header.left, headerTextStyle),
-      getWidget(readingInfo.header.center, headerTextStyle),
-      getWidget(readingInfo.header.right, headerTextStyle),
+      slotWidget('header.left', readingInfo.header.left, headerTextStyle),
+      slotWidget('header.center', readingInfo.header.center, headerTextStyle),
+      slotWidget('header.right', readingInfo.header.right, headerTextStyle),
     ];
 
     List<Widget> footerWidgets = [
-      getWidget(readingInfo.footer.left, footerTextStyle),
-      getWidget(readingInfo.footer.center, footerTextStyle),
-      getWidget(readingInfo.footer.right, footerTextStyle),
+      slotWidget('footer.left', readingInfo.footer.left, footerTextStyle),
+      slotWidget('footer.center', readingInfo.footer.center, footerTextStyle),
+      slotWidget('footer.right', readingInfo.footer.right, footerTextStyle),
     ];
+
+    // v2.3-style edge hugging: do not stack the reader's horizontal margin on
+    // the footer. Widen on gesture-nav screens so rounded corners do not clip
+    // the corner slots; disabling the preference restores the legacy margins.
+    final mediaQuery = MediaQuery.of(context);
+    final hasBottomGestureArea =
+        mediaQuery.padding.bottom > 0 || mediaQuery.viewPadding.bottom > 0;
+    final footerEdge = Prefs().footerEdgeInset
+        ? (hasBottomGestureArea ? 24.0 : 8.0)
+        : null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2986,8 +3034,8 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
         Padding(
           padding: EdgeInsets.only(
             bottom: readingInfo.footer.verticalMargin,
-            left: readingInfo.footer.leftMargin,
-            right: readingInfo.footer.rightMargin,
+            left: footerEdge ?? readingInfo.footer.leftMargin,
+            right: footerEdge ?? readingInfo.footer.rightMargin,
           ),
           child: ReadingInfoLine(
             style: footerTextStyle,

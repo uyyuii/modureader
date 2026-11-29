@@ -1837,6 +1837,10 @@ const setStyle = (oldStyle) => {
     headingFontSize: style.headingFontSize,
     textSpacingTrim: style.textSpacingTrim
   }
+  // Authored decorations (coloured boxes, per-side borders, inline character
+  // colours, drop caps) are captured before this sheet is installed; toggling
+  // only disables the protection sheet, without reloading the chapter.
+  reader.view.renderer.setRichTypography?.(style.respectDecorations !== false)
   reader.view.renderer.setStyles?.(getCSS(newStyle), { paintOnly, fontColor: style.fontColor })
   if (!paintOnly) {
     highlightWarnings.clear()

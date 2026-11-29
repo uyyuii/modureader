@@ -54,6 +54,73 @@ enum PageTurn {
   }
 }
 
+/// Shared live typography preview. Used by both the quick style panel and the
+/// full 4-tab settings sheet so the two paths stay visually consistent.
+class TypographyPreview extends StatelessWidget {
+  const TypographyPreview({
+    super.key,
+    required this.bookStyle,
+    this.document = false,
+  });
+
+  final BookStyle bookStyle;
+  final bool document;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final displaySize = (document ? 1.0 : 16.0) * bookStyle.fontSize;
+    final paragraphGap = displaySize * bookStyle.paragraphSpacing / 2;
+    final indent = document ? 0 : bookStyle.indent;
+    final samples = const ['天地玄黄，宇宙洪荒。', '日月盈昃，辰宿列张。'];
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            ModuStrings.text(context, '排版预览', 'Typography preview'),
+            style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+          ),
+          const SizedBox(height: 6),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: colors.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (var i = 0; i < samples.length; i++) ...[
+                  Text(
+                    i == 0 && indent > 0
+                        ? '　' * indent.round() + samples[i]
+                        : samples[i],
+                    style: TextStyle(
+                      fontSize: displaySize,
+                      height: bookStyle.lineHeight,
+                      color: colors.onSurface.withValues(alpha: 0.85),
+                      fontWeight: bookStyle.simulateBold
+                          ? FontWeight.w600
+                          : FontWeight.normal,
+                    ),
+                    maxLines: 2,
+                  ),
+                  if (i == 0 && paragraphGap > 0)
+                    SizedBox(height: paragraphGap),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class StyleWidget extends StatefulWidget {
   const StyleWidget({
     super.key,
@@ -505,6 +572,7 @@ class StyleWidgetState extends State<StyleWidget> {
           fontSizeSlider(),
           fontWeightSlider(),
           lineHeightAndParagraphSpacingSlider(),
+          TypographyPreview(bookStyle: bookStyle, document: _document),
         ],
       ),
     );

@@ -3,6 +3,7 @@ import { touchPageDirection } from './touch-paging.js'
 import { waitForReaderFonts, clearReaderFontFallback } from './reader-font-ready.js'
 import { captureBookFontFamilies } from './reader-fonts.js'
 import { prepareReaderFontWeight } from './reader-font-weight.js'
+import { installRichTypography, setRichTypographyEnabled } from './rich-typography.js'
 import { SectionWindowCache } from './section-window-cache.js'
 import { ReadingActionGate } from './reading-action-gate.js'
 import { bookFrameSandbox } from './frame-script-policy.js'
@@ -583,6 +584,7 @@ export class Paginator extends HTMLElement {
   #lastNavigation
   #styles
   #styleMap = new WeakMap()
+  richEnabled = true
   #mediaQuery = matchMedia('(prefers-color-scheme: dark)')
   #mediaQueryListener
   #ignoreNativeScroll = false
@@ -1689,6 +1691,9 @@ export class Paginator extends HTMLElement {
           const $style = doc.createElement('style')
           doc.head.append($style)
           this.#styleMap.set(doc, [$styleBefore, $style])
+          // Capture authored decorations while both reader sheets are still
+          // empty. Installed last so the protection sheet wins ties.
+          installRichTypography(doc, this.richEnabled)
         }
         onLoad?.({ doc, index })
       }
@@ -1747,6 +1752,9 @@ export class Paginator extends HTMLElement {
       pair = [doc.createElement('style'), doc.createElement('style')]
       doc.head.prepend(pair[0]); doc.head.append(pair[1])
       this.#styleMap.set(doc, pair)
+      // Continuous-scroll path loads its sheet through this callback instead
+      // of afterLoad; capture before the pair gets its textContent below.
+      installRichTypography(doc, this.richEnabled)
     }
     if (pair) {
       const before = Array.isArray(this.#styles) ? this.#styles[0] : ''
@@ -2060,6 +2068,17 @@ export class Paginator extends HTMLElement {
     }]
     return []
   }
+  /** Enable/disable authored-decoration protection without rebuilding chapters. */
+  setRichTypography(enabled) {
+    this.richEnabled = !!enabled
+    for (const { doc } of this.getContents()) {
+      setRichTypographyEnabled(doc, this.richEnabled)
+    }
+    for (const view of this.#pendingViews) {
+      setRichTypographyEnabled(view.document, this.richEnabled)
+    }
+  }
+
   setStyles(styles, { paintOnly = false, fontColor } = {}) {
     this.#styles = styles
     const documents = [...this.getContents().map(({ doc }) => doc),

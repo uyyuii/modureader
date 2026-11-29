@@ -1,3 +1,4 @@
+import 'package:anx_reader/widgets/reading_page/more_settings/more_settings.dart';
 import 'package:anx_reader/widgets/reading_page/reader_menu_appearance.dart';
 import 'package:anx_reader/utils/app_motion.dart';
 import 'package:anx_reader/widgets/reading_page/reader_top_actions.dart';
@@ -475,6 +476,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     onLoadEnd: onLoadEnd,
     initialThemes: widget.initialThemes,
     updateParent: updateState,
+    onCenterSettingsTap: openRichSettings,
   );
   bool _searchDialogOpen = false;
   bool _readerDrawerOpen = false;
@@ -1091,6 +1093,14 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     setState(() {
       _currentPage = ReadingNotes(book: _book);
     });
+  }
+
+  /// A single center tap opens the full settings sheet with the live
+  /// typography preview already visible. The old toolbar -> quick panel ->
+  /// gear path is kept for the top/bottom middle cells and desktop hover.
+  void openRichSettings() {
+    if (!mounted) return;
+    showMoreSettings(ReadingSettings.style);
   }
 
   Future<void> styleHandler() async {
