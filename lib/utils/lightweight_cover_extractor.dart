@@ -341,6 +341,8 @@ class LightweightCoverExtractor {
                 href.contains('/cover_') ||
                 href.endsWith('cover.jpg') ||
                 href.endsWith('cover.jpeg') ||
+                href.endsWith('cover.jpe') ||
+                href.endsWith('cover.jfif') ||
                 href.endsWith('cover.png') ||
                 href.endsWith('cover.gif');
           })
@@ -368,6 +370,7 @@ class LightweightCoverExtractor {
       'iTunesArtwork',
       'cover.jpg',
       'cover.jpeg',
+      'cover.jfif',
       'cover.png',
       'cover.gif'
     ]);
@@ -650,7 +653,15 @@ class LightweightCoverExtractor {
     if (lower.endsWith('.png')) return 'png';
     if (lower.endsWith('.webp')) return 'webp';
     if (lower.endsWith('.gif')) return 'gif';
-    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'jpg';
+    // calibre / z-lib exports frequently use JPEG aliases, especially .jfif.
+    // Without these, the real cover was treated as an XHTML "cover page", its
+    // <img> scan found nothing, and the extractor fell through to an inner
+    // illustration (or, when every other image was a tiny "注" icon, to null).
+    if (lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.jpe') ||
+        lower.endsWith('.jif') ||
+        lower.endsWith('.jfif')) return 'jpg';
     if (lower.endsWith('.bmp')) return 'bmp';
     // .svg / .xhtml / unknown: handled as a cover page or skipped.
     return null;
