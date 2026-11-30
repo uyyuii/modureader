@@ -248,7 +248,11 @@ class LightweightCoverExtractor {
           if (found != null) return found;
         }
       }
-      return null;
+      // No cover was declared in any standard tier. Rather than give up (which
+      // made "refresh cover" fail on perfectly ordinary books), fall back to a
+      // heuristic that picks the most cover-like image. It runs only after all
+      // standard tiers fail, so it can never override a correct cover.
+      return _smartFallbackCover(headers, opf, opfPath);
     } finally {
       await input.close();
     }
@@ -368,6 +372,115 @@ class LightweightCoverExtractor {
       'cover.gif'
     ]);
     return tiers;
+  }
+
+  /// Last-resort heuristic for EPUBs whose OPF declares no cover at all.
+  /// Runs only after every standard tier failed, so it cannot override a
+  /// correctly declared cover. Two signals, tried in order:
+  ///   1. The first spine document is often an unmarked cover page; resolve
+  ///      its <img>/<image> in place (reuses the same depth guard).
+  ///   2. Otherwise score the manifest's raster images by cover-like filename,
+  ///      pixel area and early position, rejecting tiny images (icons, the
+  ///      "注" marker, ornaments) that caused the old wrong-cover bug.
+  static Future<_CoverBytes?> _smartFallbackCover(
+    Map<String, ZipFileHeader> headers,
+    String opf,
+    String opfPath,
+  ) async {
+    try {
+      final doc = XmlDocument.parse(opf);
+      final items = doc.descendants
+          .whereType<XmlElement>()
+          .where((node) => node.name.local == 'item')
+          .toList();
+      String? hrefOfId(String? id) {
+        if (id == null || id.isEmpty) return null;
+        for (final item in items) {
+          if (item.getAttribute('id') == id) return item.getAttribute('href');
+        }
+        return null;
+      }
+
+      bool largeEnough(Uint8List bytes) {
+        try {
+          final image = img.decodeImage(bytes);
+          if (image == null) return false;
+          final short = image.width < image.height ? image.width : image.height;
+          // "注" placeholders / icons / decorative rules are a few dozen px.
+          // A real cover is at least this tall even in old scans.
+          return short >= 120;
+        } catch (_) {
+          return false;
+        }
+      }
+
+      // 1. First spine item as a cover page.
+      for (final spine in doc.descendants.whereType<XmlElement>()) {
+        if (spine.name.local != 'spine') continue;
+        for (final ref in spine.children.whereType<XmlElement>()) {
+          if (ref.name.local != 'itemref') continue;
+          final href = hrefOfId(ref.getAttribute('idref'));
+          if (href == null || href.isEmpty) break;
+          final resolved = _resolveHref(href, opfPath);
+          if (_imageExtension(resolved) == null) {
+            // XHTML/SVG page: try each referenced image in place.
+            for (final src in await _imagesInCoverPage(headers, resolved)) {
+              final found = await _tryCoverCandidate(
+                  headers, _resolveHref(src, resolved));
+              if (found != null && largeEnough(found.bytes)) return found;
+            }
+          } else {
+            final found = await _tryCoverCandidate(headers, resolved);
+            if (found != null && largeEnough(found.bytes)) return found;
+          }
+          break; // only the first spine item counts as a cover page
+        }
+        break;
+      }
+
+      // 2. Score raster images in the manifest. Keep the scan bounded: only
+      // a handful of entries are inflated, and only decodable images count.
+      final scored = <({_CoverBytes bytes, double score})>[];
+      var position = 0;
+      for (final item in items) {
+        final media = (item.getAttribute('media-type') ?? '').toLowerCase();
+        if (!media.startsWith('image/') || media.contains('svg')) continue;
+        final href = item.getAttribute('href');
+        if (href == null || href.isEmpty) continue;
+        final resolved = _resolveHref(href, opfPath);
+        final extension = _imageExtension(resolved);
+        if (extension == null) continue;
+        final key = _matchEntry(headers, resolved);
+        if (key == null) continue;
+        final bytes = await _entryBytes(headers[key]!);
+        if (bytes == null || !largeEnough(bytes)) continue;
+
+        final name = p.posix.basename(resolved).toLowerCase();
+        var score = 0.0;
+        if (name.contains('cover') || name.contains('封面')) score += 100;
+        if (name.contains('title') ||
+            name.contains('front') ||
+            name.contains('face')) score += 40;
+        try {
+          final image = img.decodeImage(bytes)!;
+          // Prefer a large, portrait-ish image; a cover is usually the
+          // biggest raster in the manifest.
+          score += (image.width * image.height) / 100000.0;
+          if (image.height >= image.width) score += 20;
+        } catch (_) {
+          continue;
+        }
+        if (position < 10) score += 10 - position;
+        scored.add((bytes: (bytes: bytes, extension: extension), score: score));
+        position++;
+        if (scored.length >= 24) break;
+      }
+      if (scored.isEmpty) return null;
+      scored.sort((a, b) => b.score.compareTo(a.score));
+      return scored.first.bytes;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Try one candidate. Images are decoded directly; XHTML/SVG cover pages
