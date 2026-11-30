@@ -8,6 +8,7 @@ import 'package:anx_reader/service/book.dart' show resetBookCover;
 import 'package:anx_reader/service/linked_books.dart';
 import 'package:anx_reader/utils/lightweight_cover_extractor.dart'
     show LightweightCoverExtractor;
+import 'package:anx_reader/utils/get_path/get_base_path.dart' show getBasePath;
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
@@ -34,6 +35,9 @@ class LinkedBookRegistry {
   static const int _maxCoverAttempts = 3;
   static bool _coverWorkerRunning = false;
   static Timer? _notifyTimer;
+  /// The first cover should appear immediately; only batch later ones so a
+  /// large import does not rebuild the whole bookshelf on every extraction.
+  static bool _coverVersionBumpedOnce = false;
 
   /// Titles/authors read from an EPUB OPF after the Book row was created.
   /// Widgets holding an old Book snapshot read these through [titleFor] /
@@ -55,6 +59,10 @@ class LinkedBookRegistry {
     if (book.coverPath.isNotEmpty && File(book.coverFullPath).existsSync()) {
       return;
     }
+    // A widget may hold an old snapshot with an empty coverPath even though
+    // this session already wrote one. Skip before touching the queue/disk.
+    final sessionCover = _coverFiles[book.id];
+    if (sessionCover != null && File(sessionCover).existsSync()) return;
     if ((_coverAttempts[book.id] ?? 0) >= _maxCoverAttempts) return;
     if (_coverQueue.length >= _maxQueuedCovers ||
         !_coverInFlight.add(book.id)) {
@@ -108,8 +116,12 @@ class LinkedBookRegistry {
               ? (meta?.author ?? '')
               : fresh.author;
           if (fresh.title != title || fresh.author != author) {
-            await bookDao.updateBook(
-              fresh.copyWith(title: title, author: author),
+            // Column-scoped write: importing a whole folder assigns group_id
+            // while this backfill runs; a whole-row snapshot would clobber it.
+            await bookDao.updateBackfilledMetadata(
+              book.id,
+              title: title,
+              author: author,
             );
           }
           _backfilledTitles[book.id] = title;
@@ -127,8 +139,16 @@ class LinkedBookRegistry {
   }
 
   static void _scheduleCoverNotify() {
+    // First cover lands as soon as it is written; a fixed 400ms wait made a
+    // single import feel stuck. Later covers ride a short debounce so a bulk
+    // scan does not rebuild the visible shelf dozens of times.
+    if (!_coverVersionBumpedOnce) {
+      _coverVersionBumpedOnce = true;
+      coverVersion.value++;
+      return;
+    }
     if (_notifyTimer != null) return;
-    _notifyTimer = Timer(const Duration(milliseconds: 400), () {
+    _notifyTimer = Timer(const Duration(milliseconds: 250), () {
       _notifyTimer = null;
       coverVersion.value++;
     });
@@ -150,13 +170,23 @@ class LinkedBookRegistry {
             _coverAttempts[book.id] = (_coverAttempts[book.id] ?? 0) + 1;
             continue;
           }
-          // Re-read the row: resetBookCover writes a whole Book snapshot, and
-          // a stale one would overwrite progress synced from another device.
+          // A cover may have been written by another path (normal import,
+          // sync download, startup repair) while this item waited in queue.
+          // Skip the expensive unzip/render entirely in that case.
           final fresh = await bookDao.selectBookById(book.id);
-          await resetBookCover(fresh);
-          final updated = await bookDao.selectBookById(book.id);
-          if (updated.coverPath.isNotEmpty) {
-            _coverFiles[book.id] = updated.coverFullPath;
+          if (fresh.coverPath.isNotEmpty &&
+              File(fresh.coverFullPath).existsSync()) {
+            _coverFiles[book.id] = fresh.coverFullPath;
+            _coverAttempts.remove(book.id);
+            continue;
+          }
+          // resetBookCover now writes cover_path only, so no whole-row
+          // snapshot can clobber group_id/progress assigned by an import.
+          // It returns the persisted relative path, so no second DB query is
+          // needed to build the cache path.
+          final coverPath = await resetBookCover(fresh);
+          if (coverPath.isNotEmpty) {
+            _coverFiles[book.id] = getBasePath(coverPath);
             _coverAttempts.remove(book.id);
             _scheduleCoverNotify();
           } else {
