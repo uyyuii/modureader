@@ -374,16 +374,30 @@ class _BookOpenedFolderState extends ConsumerState<BookOpenedFolder> {
       ],
     );
     return PopScope(
-      // While multi-select is active the back gesture must leave selection
-      // mode first, not pop the folder route. This mirrors BookshelfPage's
+      // Any transient editing state inside the folder must be consumed by the
+      // back gesture before the folder dialog itself is popped. Priority:
+      // multi-select > edit mode > rename mode. This mirrors BookshelfPage's
       // own PopScope so both levels behave the same way.
-      canPop: !_movingOut && !selectionMode,
+      canPop: !_movingOut && !selectionMode && !isEditing && !isEditingName,
       onPopInvokedWithResult: (didPop, result) {
-        if (didPop || _movingOut || !selectionMode || !mounted) return;
-        setState(() {
-          selectionMode = false;
-          selectedIds.clear();
-        });
+        if (didPop || _movingOut || !mounted) return;
+        if (selectionMode) {
+          setState(() {
+            selectionMode = false;
+            selectedIds.clear();
+          });
+          return;
+        }
+        if (isEditing) {
+          setState(() => isEditing = false);
+          return;
+        }
+        if (isEditingName) {
+          setState(() {
+            _nameController.text = currentGroupName;
+            isEditingName = false;
+          });
+        }
       },
       child: Stack(
         fit: StackFit.expand,
