@@ -206,6 +206,20 @@ class _SyncSettingState extends ConsumerState<SyncSetting> {
                   });
                 }),
             SettingsTile.switchTile(
+                title: Text(ModuStrings.text(
+                    context, '同步书籍文件', 'Sync book files')),
+                description: Text(ModuStrings.text(
+                    context,
+                    "关闭后只同步书架结构、文件夹、封面、进度和笔记，不上传书籍文件本身（各设备需自行导入原书）。",
+                    "Off keeps shelf layout, folders, covers, progress and notes in sync without uploading the book files (import books on each device).")),
+                leading: const Icon(Icons.menu_book_outlined),
+                initialValue: Prefs().syncBookFiles,
+                onToggle: (bool value) {
+                  setState(() {
+                    Prefs().syncBookFiles = value;
+                  });
+                }),
+            SettingsTile.switchTile(
                 title: Text(L10n.of(context).webdavOnlyWifi),
                 leading: const Icon(Icons.wifi),
                 initialValue: Prefs().onlySyncWhenWifi,
