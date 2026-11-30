@@ -133,6 +133,29 @@ class BookDao extends BaseDao {
     if (changed != 1) throw StateError('Book no longer available');
   }
 
+  /// Backfill title/author for a linked EPUB without rewriting the rest of the
+  /// row. Background cover/metadata workers run while an import is still
+  /// assigning `group_id` and while progress sync writes other columns; a
+  /// whole-row `updateBook` from a stale snapshot would clobber those values
+  /// (e.g. leave one book outside its folder).
+  Future<void> updateBackfilledMetadata(
+    int bookId, {
+    required String title,
+    required String author,
+  }) async {
+    final changed = await update(
+      table,
+      {
+        'title': title,
+        'author': author,
+        'update_time': DateTime.now().toIso8601String(),
+      },
+      where: 'id = ? AND is_deleted = 0',
+      whereArgs: [bookId],
+    );
+    if (changed != 1) throw StateError('Book no longer available');
+  }
+
   Future<ReadingPositionSnapshot> readReadingPosition(int bookId) =>
       transaction((txn) => _readPosition(txn, bookId));
 
