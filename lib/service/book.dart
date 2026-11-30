@@ -632,7 +632,7 @@ void updateBookRating(Book book, double rating) {
 /// lightweight extractor reads a single EPUB zip entry or renders one PDF
 /// page natively, and never opens a WebView. Normal imports still use
 /// [getBookMetadata] because they need full title/author/description data.
-Future<void> resetBookCover(Book book) async {
+Future<String> resetBookCover(Book book) async {
   final coverPath = await LightweightCoverExtractor.extract(
     fileFullPath: book.fileFullPath,
     bookId: book.id,
@@ -640,7 +640,13 @@ Future<void> resetBookCover(Book book) async {
   if (coverPath == null || coverPath.isEmpty) {
     throw const FormatException('书籍没有可恢复的封面');
   }
-  await bookDao.updateBook(book.copyWith(coverPath: coverPath));
+  // Only write cover_path. A whole-row updateBook() here was a TOCTOU race:
+  // the cover worker holds a Book snapshot read before the import finishes
+  // assigning group_id, so writing the whole row could push one book back out
+  // of its newly created folder. updateExternalMetadata touches cover_path
+  // only and leaves folder/progress/rating alone.
+  await bookDao.updateExternalMetadata(book.id, coverPath: coverPath);
+  return coverPath;
 }
 
 Future<void> saveBook(
