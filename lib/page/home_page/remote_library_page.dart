@@ -18,7 +18,10 @@ import 'package:anx_reader/service/md5_service.dart';
 import 'package:anx_reader/service/remote_library/webdav_library.dart';
 import 'package:anx_reader/service/remote_library/library_view_options.dart';
 import 'package:anx_reader/service/library_files/linked_book_registry.dart';
+import 'package:anx_reader/utils/lightweight_cover_extractor.dart';
+import 'package:anx_reader/utils/import_book.dart' show saveImageBytesToLocal;
 import 'package:anx_reader/utils/get_path/get_cache_dir.dart';
+import 'package:anx_reader/utils/get_path/get_base_path.dart';
 import 'package:anx_reader/widgets/remote_library_controls.dart';
 import 'package:crypto/crypto.dart';
 import 'package:intl/intl.dart';
@@ -48,6 +51,12 @@ class _RemoteLibraryPageState extends ConsumerState<RemoteLibraryPage> {
   int _received = 0, _total = -1;
   final _imported = <String>{};
   final Map<String, Book> _remoteProgress = {};
+  /// Covers decoded from books that are already in the local cache, keyed by
+  /// entry URI. Komiho-style: browsing shows a cover without downloading the
+  /// whole book again. Only books already cached locally get a thumbnail; the
+  /// reader itself still needs a local file (see method comment on _getBook).
+  final Map<String, String> _remoteCovers = {};
+  static const _maxBrowseCovers = 24;
   bool get zh => Localizations.localeOf(context).languageCode == 'zh';
   String t(String cn, String en) => zh ? cn : en;
 
@@ -129,20 +138,48 @@ class _RemoteLibraryPageState extends ConsumerState<RemoteLibraryPage> {
       try {
         final books = await LinkedBookRegistry.booksByPath();
         final progress = <String, Book>{};
+        final covers = <String, String>{};
+        var coverCount = 0;
         for (final entry in entries) {
           if (entry.isDirectory || !entry.isBook) continue;
           final file = await _cacheFileFor(entry);
           final book = books[file.path];
           if (book != null) progress[entry.uri.toString()] = book;
+          // Reuse a locally cached book to show a cover without any network
+          // request. Capped so a large folder does not unzip hundreds of books
+          // on every browse; uncached books keep the default icon.
+          if (coverCount < _maxBrowseCovers &&
+              await file.exists() &&
+              !token.isCancelled) {
+            try {
+              final found = await LightweightCoverExtractor.coverBytes(file.path);
+              if (found != null) {
+                final digest =
+                    sha1.convert(utf8.encode(entry.uri.toString())).toString();
+                final saved = await saveImageBytesToLocal(
+                  found.bytes,
+                  'remote-cover/$digest',
+                  extension: found.extension,
+                );
+                covers[entry.uri.toString()] = saved;
+                coverCount++;
+              }
+            } catch (_) {
+              // A cover is decoration; never fail the listing for it.
+            }
+          }
         }
         if (!mounted || token.isCancelled) return;
         setState(() {
           _remoteProgress
             ..clear()
             ..addAll(progress);
+          _remoteCovers
+            ..clear()
+            ..addAll(covers);
         });
       } catch (_) {
-        // Progress decoration is optional; listing must still render.
+        // Progress/cover decoration is optional; listing must still render.
       }
     } catch (error) {
       AnxLog.warning(
@@ -687,15 +724,33 @@ class _RemoteLibraryPageState extends ConsumerState<RemoteLibraryPage> {
                     itemBuilder: (context, index) {
                       final entry = visible[index];
                       final imported = _imported.contains(entry.uri.toString());
+                      final coverName = _remoteCovers[entry.uri.toString()];
                       return ListTile(
                         key: ValueKey('library-entry:${entry.uri}'),
-                        leading: Icon(
-                          entry.isDirectory
-                              ? Icons.folder_outlined
-                              : entry.isBook
-                              ? Icons.menu_book_outlined
-                              : Icons.insert_drive_file_outlined,
-                        ),
+                        leading: coverName != null && coverName.isNotEmpty
+                            ? SizedBox(
+                                width: 40,
+                                height: 56,
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(4),
+                                  child: Image.file(
+                                    File(getBasePath(coverName)),
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) => Icon(
+                                      entry.isDirectory
+                                          ? Icons.folder_outlined
+                                          : Icons.menu_book_outlined,
+                                    ),
+                                  ),
+                                ),
+                              )
+                            : Icon(
+                                entry.isDirectory
+                                    ? Icons.folder_outlined
+                                    : entry.isBook
+                                    ? Icons.menu_book_outlined
+                                    : Icons.insert_drive_file_outlined,
+                              ),
                         title: Text(entry.name),
                         subtitle: Text(_entrySubtitle(entry)),
                         onTap: entry.isDirectory
