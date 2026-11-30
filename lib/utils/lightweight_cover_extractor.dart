@@ -56,11 +56,11 @@ class LightweightCoverExtractor {
     return future.whenComplete(() => _inFlight.remove(bookId));
   }
 
-  static Future<String?> _extract({
-    required String fileFullPath,
-    required int bookId,
-  }) async {
-    if (bookId <= 0 || !await File(fileFullPath).exists()) return null;
+  /// Decode a cover from a book file into raw image bytes. Shared by the
+  /// database cover writer and the WebDAV cover cache (which reuses an
+  /// already-downloaded cache file without a database row/book id).
+  static Future<_CoverBytes?> coverBytes(String fileFullPath) async {
+    if (!await File(fileFullPath).exists()) return null;
     final format = p.extension(fileFullPath).replaceFirst('.', '').toLowerCase();
     Uint8List? bytes;
     var imageExtension = 'jpg';
@@ -76,9 +76,6 @@ class LightweightCoverExtractor {
           bytes = await _pdfCover(fileFullPath);
           break;
         default:
-          // mobi / azw3 / fb2 need their own parsers. Falling back to a
-          // WebView here would recreate the blob_storage problem, so keep
-          // the generated text placeholder instead.
           return null;
       }
     } catch (error) {
@@ -86,15 +83,25 @@ class LightweightCoverExtractor {
       return null;
     }
     if (bytes == null || bytes.isEmpty) return null;
-    // `image` cannot decode SVG. The old path wrote such covers as
-    // `*.svg+xml`, a file Flutter's FileImage can never display.
+    // `image` cannot decode SVG; a FileImage could never display it.
     try {
       if (img.decodeImage(bytes) == null) return null;
     } catch (_) {
       return null;
     }
+    return (bytes: bytes, extension: imageExtension);
+  }
+
+  static Future<String?> _extract({
+    required String fileFullPath,
+    required int bookId,
+  }) async {
+    if (bookId <= 0) return null;
+    final found = await coverBytes(fileFullPath);
+    if (found == null) return null;
     final name = 'cover/$bookId-${DateTime.now().microsecondsSinceEpoch}';
-    return saveImageBytesToLocal(bytes, name, extension: imageExtension);
+    return saveImageBytesToLocal(found.bytes, name,
+        extension: found.extension);
   }
 
   /// Read the publication title/creator from an EPUB OPF without a WebView.
@@ -231,29 +238,15 @@ class LightweightCoverExtractor {
           await _text(headers, opfPath) ?? await _firstOpfText(headers);
       if (opf == null) return null;
 
-      final candidates = _coverCandidates(opf, opfPath);
-      // The loop uses an index because an XHTML cover page appends the image
-      // referenced from inside it, which must then be tried as well.
-      for (var i = 0; i < candidates.length; i++) {
-        final candidate = candidates[i];
-        final extension = _imageExtension(candidate);
-        if (extension == null) {
-          for (final src in await _imagesInCoverPage(headers, candidate)) {
-            final resolved = _resolveHref(src, candidate);
-            if (!candidates.contains(resolved)) candidates.add(resolved);
-          }
-          continue;
+      // foliate-js uses a short-circuit `??` chain: the first tier that
+      // resolves wins, and an XHTML cover page's <img> is resolved *in place*.
+      // A flat "try every image" list let a body illustration or a page with
+      // a "注" marker beat the real cover, so candidates are grouped by tier.
+      for (final tier in _coverCandidateTiers(opf, opfPath)) {
+        for (final candidate in tier) {
+          final found = await _tryCoverCandidate(headers, candidate);
+          if (found != null) return found;
         }
-        final key = _matchEntry(headers, candidate);
-        if (key == null) continue;
-        final bytes = await _entryBytes(headers[key]!);
-        if (bytes == null) continue;
-        try {
-          if (img.decodeImage(bytes) == null) continue;
-        } catch (_) {
-          continue;
-        }
-        return (bytes: bytes, extension: extension);
       }
       return null;
     } finally {
@@ -261,14 +254,20 @@ class LightweightCoverExtractor {
     }
   }
 
-  /// Mirrors the cover lookup order used by foliate-js `epub.js`, so the
-  /// lightweight path finds the same cover the reader used to show.
-  static List<String> _coverCandidates(String opf, String opfPath) {
-    final result = <String>[];
-    void add(String? href) {
-      if (href == null || href.isEmpty) return;
-      final resolved = _resolveHref(href, opfPath);
-      if (!result.contains(resolved)) result.add(resolved);
+  /// Cover candidates grouped by priority, mirroring foliate-js `epub.js`'s
+  /// short-circuit `??` chain. Each tier is tried completely before the next;
+  /// the old flat list let tier-7 "any image" candidates win over an XHTML
+  /// cover page whose <img> was appended to the end of the same list.
+  static List<List<String>> _coverCandidateTiers(String opf, String opfPath) {
+    final tiers = <List<String>>[];
+    void addTier(List<String?> hrefs) {
+      final tier = <String>[];
+      for (final href in hrefs) {
+        if (href == null || href.isEmpty) continue;
+        final resolved = _resolveHref(href, opfPath);
+        if (!tier.contains(resolved)) tier.add(resolved);
+      }
+      if (tier.isNotEmpty) tiers.add(tier);
     }
 
     try {
@@ -289,83 +288,116 @@ class LightweightCoverExtractor {
         return null;
       }
 
-      // 1. EPUB 3 `properties="cover-image"`.
-      for (final item in items) {
-        if ((item.getAttribute('properties') ?? '')
-                .toLowerCase()
-                .contains('cover-image') &&
-            isImage(item)) {
-          add(item.getAttribute('href'));
-        }
-      }
-      // 2. EPUB 2 `<meta name="cover" content="..."/>`.
-      for (final node in doc.descendants.whereType<XmlElement>()) {
-        if (node.name.local == 'meta' &&
-            node.getAttribute('name')?.toLowerCase() == 'cover') {
-          add(hrefOfId(node.getAttribute('content')));
-        }
-      }
-      // 3. `<guide><reference type="cover" href="..."/></guide>`.
-      for (final node in doc.descendants.whereType<XmlElement>()) {
-        if (node.name.local == 'reference' &&
-            (node.getAttribute('type') ?? '')
-                .toLowerCase()
-                .contains('cover')) {
-          add(node.getAttribute('href'));
-        }
-      }
-      // 4. Conventional manifest ids.
-      for (final item in items) {
-        final id = (item.getAttribute('id') ?? '').toLowerCase();
-        if (const ['cover', 'cover-image', 'coverimage'].contains(id) &&
-            isImage(item)) {
-          add(item.getAttribute('href'));
-        }
-      }
-      // 5. Conventional cover file names in the href.
-      for (final item in items) {
-        final href = (item.getAttribute('href') ?? '').toLowerCase();
-        if (isImage(item) &&
-            (href.contains('/cover.') ||
+      // Tier 1: EPUB 3 `properties="cover-image"`. Do NOT require image
+      // media-type here: foliate-js accepts an XHTML cover page and resolves
+      // its <img> in getCover(). Requiring image/ was a cause of missed covers.
+      addTier(items
+          .where((item) => (item.getAttribute('properties') ?? '')
+              .toLowerCase()
+              .split(RegExp(r'\s+'))
+              .contains('cover-image'))
+          .map((item) => item.getAttribute('href'))
+          .toList());
+
+      // Tier 2: EPUB 2 `<meta name="cover" content="..."/>`.
+      addTier(doc.descendants
+          .whereType<XmlElement>()
+          .where((node) =>
+              node.name.local == 'meta' &&
+              node.getAttribute('name')?.toLowerCase() == 'cover')
+          .map((node) => hrefOfId(node.getAttribute('content')))
+          .toList());
+
+      // Tier 3: `<guide><reference type="cover" href="..."/></guide>`. Match
+      // a whole whitespace-delimited token, like foliate-js does.
+      addTier(doc.descendants
+          .whereType<XmlElement>()
+          .where((node) =>
+              node.name.local == 'reference' &&
+              (node.getAttribute('type') ?? '')
+                  .toLowerCase()
+                  .split(RegExp(r'\s+'))
+                  .contains('cover'))
+          .map((node) => node.getAttribute('href'))
+          .toList());
+
+      // Tier 4: conventional manifest ids.
+      addTier(items
+          .where((item) => const ['cover', 'cover-image', 'coverimage']
+              .contains((item.getAttribute('id') ?? '').toLowerCase()))
+          .map((item) => item.getAttribute('href'))
+          .toList());
+
+      // Tier 5: conventional cover file names in the href.
+      addTier(items
+          .where((item) {
+            if (!isImage(item)) return false;
+            final href = (item.getAttribute('href') ?? '').toLowerCase();
+            return href.contains('/cover.') ||
                 href.contains('/cover_') ||
                 href.endsWith('cover.jpg') ||
                 href.endsWith('cover.jpeg') ||
                 href.endsWith('cover.png') ||
-                href.endsWith('cover.gif'))) {
-          add(item.getAttribute('href'));
-        }
-      }
-      // 6. Title page images.
-      for (final item in items) {
-        if ((item.getAttribute('id') ?? '')
-                .toLowerCase()
-                .contains('titlepage') &&
-            isImage(item)) {
-          add(item.getAttribute('href'));
-        }
-      }
-      // 7. Any raster image in the manifest (SVG cannot be decoded by
-      // `image`, so it is deliberately excluded).
-      for (final item in items) {
-        final mediaType = (item.getAttribute('media-type') ?? '').toLowerCase();
-        if (isImage(item) && !mediaType.contains('svg')) {
-          add(item.getAttribute('href'));
-        }
-      }
+                href.endsWith('cover.gif');
+          })
+          .map((item) => item.getAttribute('href'))
+          .toList());
+
+      // Tier 6: title page images.
+      addTier(items
+          .where((item) =>
+              (item.getAttribute('id') ?? '')
+                  .toLowerCase()
+                  .contains('titlepage') &&
+              isImage(item))
+          .map((item) => item.getAttribute('href'))
+          .toList());
     } catch (_) {
       // Keep the fixed-name fallbacks below even for a malformed OPF.
     }
-    // 8. Covers shipped outside the manifest (Apple's iTunesArtwork etc.).
-    for (final name in const [
+
+    // Tier 7: covers shipped outside the manifest. Deliberately drop the old
+    // "any raster image" tier: for books with no declared cover it produced a
+    // random body illustration / the "注" placeholder instead of no cover.
+    // Returning null shows the generated title placeholder, which is honest.
+    addTier(const [
       'iTunesArtwork',
       'cover.jpg',
       'cover.jpeg',
       'cover.png',
       'cover.gif'
-    ]) {
-      add(name);
+    ]);
+    return tiers;
+  }
+
+  /// Try one candidate. Images are decoded directly; XHTML/SVG cover pages
+  /// have their <img>/<image> resolved and tried immediately in place (with a
+  /// depth guard) instead of being appended behind unrelated images.
+  static Future<_CoverBytes?> _tryCoverCandidate(
+    Map<String, ZipFileHeader> headers,
+    String candidate, [
+    int depth = 0,
+  ]) async {
+    if (depth > 2) return null;
+    final extension = _imageExtension(candidate);
+    if (extension == null) {
+      for (final src in await _imagesInCoverPage(headers, candidate)) {
+        final resolved = _resolveHref(src, candidate);
+        final found = await _tryCoverCandidate(headers, resolved, depth + 1);
+        if (found != null) return found;
+      }
+      return null;
     }
-    return result;
+    final key = _matchEntry(headers, candidate);
+    if (key == null) return null;
+    final bytes = await _entryBytes(headers[key]!);
+    if (bytes == null) return null;
+    try {
+      if (img.decodeImage(bytes) == null) return null;
+    } catch (_) {
+      return null;
+    }
+    return (bytes: bytes, extension: extension);
   }
 
   static Future<List<String>> _imagesInCoverPage(
