@@ -721,6 +721,19 @@ class Prefs extends ChangeNotifier {
     return prefs.getBool('webdavStatus') ?? false;
   }
 
+  /// When true (the default, preserving existing behaviour) cloud sync also
+  /// transfers the book files themselves. Turning it off keeps a metadata-only
+  /// sync: shelf layout, folder paths/counts, cover files, reading progress,
+  /// notes and reading history still sync through the record-level container.
+  bool get syncBookFiles {
+    return prefs.getBool('syncBookFiles') ?? true;
+  }
+
+  set syncBookFiles(bool value) {
+    prefs.setBool('syncBookFiles', value);
+    notifyListeners();
+  }
+
   void saveClearLogWhenStart(bool status) {
     prefs.setBool('clearLogWhenStart', status);
     notifyListeners();
