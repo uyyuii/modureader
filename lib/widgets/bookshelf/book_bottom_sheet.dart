@@ -2,6 +2,7 @@ import 'package:anx_reader/utils/app_motion.dart';
 import 'package:anx_reader/l10n/modu_strings.dart';
 import 'dart:io';
 import 'package:anx_reader/service/linked_books.dart';
+import 'package:anx_reader/service/library_files/linked_book_registry.dart';
 import 'dart:math';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
@@ -50,6 +51,7 @@ enum BookAction {
   pin,
   vectorize,
   vectorModel,
+  refreshCover,
   share,
   replace,
   release,
@@ -149,6 +151,22 @@ class BookBottomSheet extends ConsumerWidget {
         title: '${book.title}.${book.filePath.split('.').last}',
         filePath: book.fileFullPath,
       );
+    }
+
+    Future<void> handleRefreshCover() async {
+      if (!File(book.fileFullPath).existsSync()) {
+        AnxToast.show(ModuStrings.text(
+            context, '书籍文件不存在，无法抓取封面', 'Book file is missing; cannot refresh cover.'));
+        return;
+      }
+      AnxToast.show(ModuStrings.text(
+          context, '正在重新抓取封面…', 'Refreshing cover…'));
+      final ok = await LinkedBookRegistry.refreshCover(book);
+      if (!context.mounted) return;
+      AnxToast.show(ok
+          ? ModuStrings.text(context, '封面已更新', 'Cover updated')
+          : ModuStrings.text(context, '未能提取封面，请确认文件格式受支持',
+              'Could not extract a cover. Check that the format is supported.'));
     }
 
     String formatSize(int bytes) {
@@ -393,6 +411,9 @@ class BookBottomSheet extends ConsumerWidget {
                 case BookAction.vectorModel:
                   await showBookEmbeddingModelDialog(context, book);
                   break;
+                case BookAction.refreshCover:
+                  await handleRefreshCover();
+                  break;
                 case BookAction.share:
                   await handleShare();
                   break;
@@ -424,6 +445,11 @@ class BookBottomSheet extends ConsumerWidget {
                             context, '恢复普通书籍阅读', 'Use standard book reading')
                         : ModuStrings.text(
                             context, '设为扫描图片书籍', 'Set as scanned image book')),
+              entry(
+                  BookAction.refreshCover,
+                  Icons.image_outlined,
+                  ModuStrings.text(context, '重新抓取封面', 'Refresh cover'),
+                  enabled: local),
               entry(
                   BookAction.pin,
                   pinned ? Icons.push_pin : Icons.push_pin_outlined,
