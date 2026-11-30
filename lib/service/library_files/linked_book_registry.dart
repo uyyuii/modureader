@@ -28,6 +28,25 @@ class LinkedBookRegistry {
 
   static String? coverFileFor(int bookId) => _coverFiles[bookId];
 
+  /// Force a fresh cover extraction for a single book, triggered from its
+  /// action menu. Unlike [requestCover] this bypasses the cache/attempt caps
+  /// and overwrites whatever cover exists. Returns true when a cover was
+  /// written, false when the file has no extractable cover.
+  static Future<bool> refreshCover(Book book) async {
+    if (book.id <= 0) return false;
+    try {
+      final relative = await resetBookCover(book);
+      _coverFiles[book.id] = getBasePath(relative);
+      _coverAttempts.remove(book.id);
+      // A manual refresh must repaint immediately, not ride the batch debounce.
+      _coverVersionBumpedOnce = true;
+      coverVersion.value++;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static final Queue<Book> _coverQueue = Queue<Book>();
   static final Set<int> _coverInFlight = <int>{};
   static final Map<int, int> _coverAttempts = <int, int>{};
