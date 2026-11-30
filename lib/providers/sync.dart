@@ -655,18 +655,22 @@ class Sync extends _$Sync {
       }
     }
 
-    // Sync book files
-    await syncBookFiles(
-      client: client,
-      currentPaths: currentBooks,
-      listedPaths: remoteBooksName,
-      onRemotePresent: listing.uploaded,
-      localFile: (path) => io.File(getBasePath(path)),
-      upload: (local, remote) async {
-        await uploadFile(local, remote);
-        listing.uploaded(remote.substring('${SyncPaths.root}/data/'.length));
-      },
-    );
+    // Sync book files. The toggle lets a device keep shelf layout, folders,
+    // covers, progress and notes in sync without transferring the (large)
+    // book files themselves — useful when each device imports its own copies.
+    if (Prefs().syncBookFiles) {
+      await syncBookFiles(
+        client: client,
+        currentPaths: currentBooks,
+        listedPaths: remoteBooksName,
+        onRemotePresent: listing.uploaded,
+        localFile: (path) => io.File(getBasePath(path)),
+        upload: (local, remote) async {
+          await uploadFile(local, remote);
+          listing.uploaded(remote.substring('${SyncPaths.root}/data/'.length));
+        },
+      );
+    }
 
     // Do not garbage-collect by absence: an offline/concurrent device can
     // still reference these files. Deletions are synchronized as tombstones;
