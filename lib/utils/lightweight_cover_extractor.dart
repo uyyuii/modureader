@@ -110,6 +110,71 @@ class LightweightCoverExtractor {
     return (bytes: bytes, extension: imageExtension);
   }
 
+  static const String _corruptEpubMessage =
+      'EPUB 文件损坏或未下载完整（缺少 ZIP 目录），请重新下载或复制完整文件 / '
+      'EPUB is incomplete or corrupt (missing ZIP directory)';
+
+  /// Fail fast on truncated EPUBs. An interrupted download can still start
+  /// with `PK`, so the zip/WebView parsers tried to scan a book with no End
+  /// Of Central Directory record and the import dialog spun forever. Read
+  /// only the file tail (at most ~65 KiB), which is cheap even for big books.
+  static Future<void> validateEpubZip(String path) async {
+    if (p.extension(path).toLowerCase() != '.epub') return;
+    final file = File(path);
+    if (!await file.exists()) {
+      throw const FormatException('EPUB 文件不存在 / EPUB file not found');
+    }
+    final length = await file.length();
+    if (length < 22) throw const FormatException(_corruptEpubMessage);
+
+    final scanLength = length < 66560 ? length : 66560;
+    final tailStart = length - scanLength;
+    final raf = await file.open();
+    try {
+      await raf.setPosition(tailStart);
+      final tail = await raf.read(scanLength);
+      var relative = -1;
+      for (var i = tail.length - 22; i >= 0; i--) {
+        if (tail[i] != 0x50 ||
+            tail[i + 1] != 0x4b ||
+            tail[i + 2] != 0x05 ||
+            tail[i + 3] != 0x06) {
+          continue;
+        }
+        final commentLength = tail[i + 20] | (tail[i + 21] << 8);
+        if (tailStart + i + 22 + commentLength <= length) {
+          relative = i;
+          break;
+        }
+      }
+      if (relative < 0) throw const FormatException(_corruptEpubMessage);
+
+      int u32(int offset) => tail[offset] |
+          (tail[offset + 1] << 8) |
+          (tail[offset + 2] << 16) |
+          (tail[offset + 3] << 24);
+      final directorySize = u32(relative + 12);
+      final directoryOffset = u32(relative + 16);
+      if (directorySize <= 0 ||
+          directoryOffset <= 0 ||
+          directoryOffset >= length ||
+          directoryOffset + directorySize > length) {
+        throw const FormatException(_corruptEpubMessage);
+      }
+      await raf.setPosition(directoryOffset);
+      final signature = await raf.read(4);
+      if (signature.length < 4 ||
+          signature[0] != 0x50 ||
+          signature[1] != 0x4b ||
+          signature[2] != 0x01 ||
+          signature[3] != 0x02) {
+        throw const FormatException(_corruptEpubMessage);
+      }
+    } finally {
+      await raf.close();
+    }
+  }
+
   static Future<String?> _extract({
     required String fileFullPath,
     required int bookId,
@@ -134,6 +199,7 @@ class LightweightCoverExtractor {
     if (p.extension(path).toLowerCase() != '.epub') return null;
     final input = InputFileStream(path);
     try {
+      await validateEpubZip(path);
       final zip = ZipDirectory.read(input);
       final headers = <String, ZipFileHeader>{};
       for (final header in zip.fileHeaders) {
@@ -232,6 +298,7 @@ class LightweightCoverExtractor {
   static Future<_CoverBytes?> _epubCover(String path) async {
     final input = InputFileStream(path);
     try {
+      await validateEpubZip(path);
       final zip = ZipDirectory.read(input);
       final headers = <String, ZipFileHeader>{};
       for (final header in zip.fileHeaders) {
@@ -679,7 +746,13 @@ class LightweightCoverExtractor {
 
     Stream<List<int>> chunks() async* {
       while (!raw.isEOS) {
-        yield raw.readBytes(raw.length.clamp(0, 16384)).toUint8List();
+        final available = raw.length;
+        // A corrupt entry can report bytes left but never advance. Without
+        // this guard the inflate stream spins forever on a truncated file.
+        if (available <= 0) break;
+        final chunk = raw.readBytes(available.clamp(0, 16384)).toUint8List();
+        if (chunk.isEmpty) break;
+        yield chunk;
       }
     }
 
