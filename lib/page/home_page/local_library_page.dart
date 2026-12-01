@@ -67,6 +67,10 @@ class _LocalLibraryPageState extends ConsumerState<LocalLibraryPage>
   int _progressTotal = 0;
   final Set<String> _selected = <String>{};
   bool _selectionMode = false;
+  /// Absolute paths already registered on the shelf. Keyed exactly like
+  /// LinkedBookRegistry.booksByPath(): File(path).absolute.path. Used only to
+  /// decorate directory listings, never for DB lookups per row.
+  final Set<String> _importedPaths = <String>{};
 
   // The folders visited on the way to the current one. Back walks this stack,
   // so several quick back gestures move up several levels even while the
@@ -144,10 +148,27 @@ class _LocalLibraryPageState extends ConsumerState<LocalLibraryPage>
     }
   }
 
+  /// Load the "already on the shelf" path set once. It is an O(1) lookup for
+  /// each visible tile; never call booksByPath() from build() or per row.
+  Future<void> _refreshImportedPaths() async {
+    try {
+      final known = await LinkedBookRegistry.booksByPath();
+      if (!mounted) return;
+      setState(() {
+        _importedPaths
+          ..clear()
+          ..addAll(known.keys);
+      });
+    } catch (_) {
+      // Decoration only: browsing must still work if the DB is unavailable.
+    }
+  }
+
   Future<void> _boot() async {
     final granted = await _checkAccess();
     if (!granted || !mounted) return;
     await _resolveRoot();
+    unawaited(_refreshImportedPaths());
     await _load();
   }
 
@@ -370,7 +391,10 @@ class _LocalLibraryPageState extends ConsumerState<LocalLibraryPage>
       context,
       currentPath: _current,
     );
-    if (changed && mounted) await _load();
+    if (changed && mounted) {
+      unawaited(_refreshImportedPaths());
+      await _load();
+    }
   }
 
   Future<void> _openWebdav() async {
@@ -381,7 +405,10 @@ class _LocalLibraryPageState extends ConsumerState<LocalLibraryPage>
         builder: (_) => const RemoteLibraryPage(),
       ),
     );
-    if (mounted) await _load();
+    if (mounted) {
+      unawaited(_refreshImportedPaths());
+      await _load();
+    }
   }
 
   // No context access here: this runs inside an async add loop.
@@ -444,13 +471,19 @@ class _LocalLibraryPageState extends ConsumerState<LocalLibraryPage>
     // Only newly inserted books are moved into folders: re-adding a book that
     // is already on the shelf must never silently change its existing folder.
     final newIdsByFolder = <String, List<int>>{};
+    final importedNow = <String>{};
     try {
       final known = await LinkedBookRegistry.booksByPath();
       final existingIds = known.values.map((book) => book.id).toSet();
+      var done = 0;
       for (final path in paths) {
         try {
+          // A single malformed/huge book must not stall the whole batch.
+          // 15s is generous for a local link + OPF parse on a slow device.
           final book = await LinkedBookRegistry.ensurePath(path,
-              knownBooks: known);
+                  knownBooks: known)
+              .timeout(const Duration(seconds: 15));
+          importedNow.add(File(path).absolute.path);
           if (!existingIds.contains(book.id)) {
             added++;
             if (_groupByFolder) {
@@ -465,8 +498,18 @@ class _LocalLibraryPageState extends ConsumerState<LocalLibraryPage>
           failed++;
           AnxLog.warning('Local browser could not add $path: $error');
         }
-        if (mounted) {
-          setState(() => _progress++);
+        done++;
+        // Throttle progress rebuilds: 1000 setStates made the whole page jank.
+        if (mounted && (done % 20 == 0 || done == paths.length)) {
+          setState(() {
+            _progress = done;
+            _importedPaths.addAll(importedNow);
+          });
+          importedNow.clear();
+        }
+        // Let the event loop breathe so back/cancel stays responsive.
+        if (done % 50 == 0) {
+          await Future<void>.delayed(Duration.zero);
         }
       }
       await ref.read(bookListProvider.notifier).refresh();
@@ -490,6 +533,8 @@ class _LocalLibraryPageState extends ConsumerState<LocalLibraryPage>
           _adding = false;
           _selected.clear();
           _selectionMode = false;
+          _importedPaths.addAll(importedNow);
+          _progress = _progressTotal;
         });
         final zhText = '已添加 $added 本' +
             (skipped > 0 ? '，已在书架 $skipped 本' : '') +
@@ -564,7 +609,10 @@ class _LocalLibraryPageState extends ConsumerState<LocalLibraryPage>
               tooltip: _t('更多', 'More'),
               onSelected: (int value) {
                 if (value == 0) _goRoot();
-                if (value == 1) unawaited(_load());
+                if (value == 1) {
+                  unawaited(_refreshImportedPaths());
+                  unawaited(_load());
+                }
                 if (value == 2) unawaited(_openSyncSheet());
               },
               itemBuilder: (context) => <PopupMenuEntry<int>>[
@@ -740,6 +788,8 @@ class _LocalLibraryPageState extends ConsumerState<LocalLibraryPage>
 
   Widget _bookTile(_FsEntry entry) {
     final selected = _selected.contains(entry.path);
+    // HashSet lookup on a set loaded once, not a DB query per visible row.
+    final imported = _importedPaths.contains(File(entry.path).absolute.path);
     final date = _dateLabel(entry.modified);
     return ListTile(
       key: ValueKey<String>('f:${entry.path}'),
@@ -750,6 +800,13 @@ class _LocalLibraryPageState extends ConsumerState<LocalLibraryPage>
         '${_sizeLabel(entry.size)}  ·  $date',
         style: Theme.of(context).textTheme.bodySmall,
       ),
+      trailing: imported
+          ? Tooltip(
+              message: _t('已在书架', 'Already on the shelf'),
+              child: Icon(Icons.check_circle_outline,
+                  size: 20, color: Theme.of(context).colorScheme.primary),
+            )
+          : null,
       selected: selected,
       onTap: () => _toggle(entry.path),
       onLongPress: () => _toggle(entry.path),
