@@ -477,20 +477,22 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
                   rows: Prefs().bookshelfGridRows,
                   coverWidth: Prefs().bookCoverWidth,
                 );
-                return GridView(
+                // Build only visible tiles. A children:[...] grid constructed
+                // every folder card (and its cover previews) up front, so a
+                // 1000-book shelf paid that cost on every provider refresh.
+                return GridView.builder(
                   key: _gridViewKey,
                   controller: _scrollController,
                   padding: padding,
+                  cacheExtent: 600,
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: geometry.columns,
                     childAspectRatio: geometry.childAspectRatio,
                     mainAxisSpacing: mainSpacing,
                     crossAxisSpacing: crossSpacing,
                   ),
-                  children: [
-                    for (var index = 0; index < books.length; index++)
-                      buildEntry(index),
-                  ],
+                  itemCount: books.length,
+                  itemBuilder: (_, index) => buildEntry(index),
                 );
               });
       },
