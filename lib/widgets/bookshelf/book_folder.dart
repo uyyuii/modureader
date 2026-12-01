@@ -17,6 +17,33 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:provider/provider.dart';
 
+/// Folder titles are often long (e.g. "期刊杂志epub"). Show up to two lines
+/// instead of truncating to a handful of characters, shrink the font a little
+/// in grid mode so more fits, and keep the full name available via tooltip.
+Widget buildFolderName(
+  BuildContext context,
+  String name, {
+  required bool compact,
+}) {
+  final base = Theme.of(context).textTheme;
+  final style = compact
+      ? (base.bodyMedium ?? const TextStyle()).copyWith(
+          fontWeight: FontWeight.bold,
+          fontSize: 12.5,
+          height: 1.15,
+        )
+      : (base.titleMedium ?? const TextStyle()).copyWith(height: 1.15);
+  return Tooltip(
+    message: name,
+    child: Text(
+      name,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    ),
+  );
+}
+
 class BookFolder extends ConsumerStatefulWidget {
   const BookFolder({
     super.key,
@@ -267,10 +294,7 @@ class _BookFolderState extends ConsumerState<BookFolder> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(groupName,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleMedium),
+                        buildFolderName(context, groupName, compact: false),
                         const SizedBox(height: 4),
                         Text(
                             ModuStrings.format(
@@ -362,18 +386,11 @@ class _BookFolderState extends ConsumerState<BookFolder> {
                 ),
               ),
               SizedBox(
-                height: 50,
+                height: 56,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      groupName,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                    buildFolderName(context, groupName, compact: true),
                     const SizedBox(height: 2),
                     // Keep this in sync with the list-mode subtitle below:
                     // the group list is exactly what opening the folder shows.
