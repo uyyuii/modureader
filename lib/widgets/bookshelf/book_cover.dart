@@ -6,6 +6,18 @@ import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/service/library_files/linked_book_registry.dart';
 import 'package:flutter/material.dart';
 
+/// A cover appears at several sizes: shelf grid, folder preview and drag
+/// feedback. Quantizing the decode width lets all of them share one cached
+/// bitmap per book instead of storing a separate entry for each pixel width.
+const _decodeWidthBuckets = <int>[96, 160, 240, 360, 480, 600];
+
+int _quantizedDecodeWidth(int requested) {
+  for (final bucket in _decodeWidthBuckets) {
+    if (requested <= bucket) return bucket;
+  }
+  return _decodeWidthBuckets.last;
+}
+
 class BookCover extends StatelessWidget {
   const BookCover({
     super.key,
@@ -66,10 +78,12 @@ class BookCover extends StatelessWidget {
           // fixed 400px decode wasted ~10x pixels on a 120px shelf tile,
           // thrashing the 100MB image cache while scrolling a big library.
           final cellWidth = width ?? constraints.maxWidth;
-          final target = (cellWidth * MediaQuery.devicePixelRatioOf(context))
-              .round()
-              .clamp(96, 600)
-              .toInt();
+          final target = _quantizedDecodeWidth(
+            (cellWidth * MediaQuery.devicePixelRatioOf(context))
+                .round()
+                .clamp(96, 600)
+                .toInt(),
+          );
           return Container(
             decoration: BoxDecoration(
               image: DecorationImage(
