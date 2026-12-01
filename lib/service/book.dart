@@ -633,6 +633,12 @@ void updateBookRating(Book book, double rating) {
 /// page natively, and never opens a WebView. Normal imports still use
 /// [getBookMetadata] because they need full title/author/description data.
 Future<String> resetBookCover(Book book) async {
+  // A removed book's cover is retained for its history entry. Refuse to
+  // extract here: extract() writes the image file *before* the DB update,
+  // which would otherwise create an orphan cover for a deleted row.
+  if (book.isDeleted) {
+    throw const FormatException('已删除书籍的封面会保留在历史中，无需重新抓取');
+  }
   final coverPath = await LightweightCoverExtractor.extract(
     fileFullPath: book.fileFullPath,
     bookId: book.id,
