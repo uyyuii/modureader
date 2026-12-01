@@ -45,6 +45,22 @@ class _BookItemState extends ConsumerState<BookItem> {
   // Sync status/progress refreshes must not dispose the button that is awaiting
   // an open popup's result, otherwise Flutter silently drops onSelected.
   var menuKey = GlobalKey<PopupMenuButtonState<BookAction>>();
+
+  // The badge check is cached for the lifetime of this card. Rebuilding the
+  // widget used to create a brand-new Future on every global notification,
+  // which re-hashed the entire book each time.
+  Future<bool>? _indexQuickFuture;
+  String? _indexQuickKey;
+
+  Future<bool> _indexFuture(Book book) {
+    final key = '${book.id}:${book.fileFullPath}';
+    if (_indexQuickFuture == null || _indexQuickKey != key) {
+      _indexQuickKey = key;
+      _indexQuickFuture = BookKnowledgeIndexService().hasIndexQuick(book);
+    }
+    return _indexQuickFuture!;
+  }
+
   Book get book => widget.book;
   bool get selectionMode => widget.selectionMode;
   bool get selected => widget.selected;
@@ -62,8 +78,9 @@ class _BookItemState extends ConsumerState<BookItem> {
   @override
   Widget build(BuildContext context) {
     // A background OPF backfill updates the title/author of linked books.
+    // Listening per book keeps one cover landing from rebuilding the shelf.
     return ValueListenableBuilder<int>(
-      valueListenable: LinkedBookRegistry.coverVersion,
+      valueListenable: LinkedBookRegistry.bookNotifier(book.id),
       builder: (context, _, __) => _build(context),
     );
   }
@@ -154,8 +171,7 @@ class _BookItemState extends ConsumerState<BookItem> {
                               children: [
                                 Flexible(child: BookTypeBadges(book: book)),
                                 FutureBuilder<bool>(
-                                  future: BookKnowledgeIndexService()
-                                      .hasIndex(book),
+                                  future: _indexFuture(book),
                                   builder: (context, snapshot) {
                                     final indexed = snapshot.data == true ||
                                         queueItem?.status ==
@@ -228,8 +244,7 @@ class _BookItemState extends ConsumerState<BookItem> {
                                 child: BookTypeBadges(book: book),
                               ),
                               FutureBuilder<bool>(
-                                future:
-                                    BookKnowledgeIndexService().hasIndex(book),
+                                future: _indexFuture(book),
                                 builder: (context, snapshot) {
                                   final indexed = snapshot.data == true ||
                                       queueItem?.status ==
