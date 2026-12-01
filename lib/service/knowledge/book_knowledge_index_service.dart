@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:async';
 import 'dart:isolate';
@@ -43,12 +44,58 @@ class BookKnowledgeIndexService {
       {bool Function()? isCancelled}) async {
     final fingerprint = await sourceFingerprint(book);
     final legacy = await legacyBookSourceFingerprint(book);
+    FileStat? sourceStat;
+    try {
+      sourceStat = await File(book.fileFullPath).stat();
+    } catch (_) {
+      // A missing source must not break store construction; other paths
+      // validate availability before actually indexing.
+    }
     return FileKnowledgeIndexStore(indexFile(book.id),
         sourceFingerprint: fingerprint,
         sourceFingerprintAliases: [if (legacy != null) legacy],
+        sourceStat: sourceStat,
         isCancelled: isCancelled,
         isSourceCurrent: () async =>
             await sourceFingerprint(book) == fingerprint);
+  }
+
+  /// Cheap badge check for bookshelf tiles: read only the small commit
+  /// receipt, never hash the whole book. New receipts store the source stat
+  /// at index time, so an edited file loses its badge immediately; older
+  /// receipts without that field fall back to trusting the receipt.
+  /// Full verification still happens in [hasIndex] and in the index/search
+  /// paths, so this only affects how quickly the badge is drawn.
+  Future<bool> hasIndexQuick(Book book) async {
+    try {
+      final file = indexFile(book.id);
+      if (await indexBuildMarker(file).exists()) return false;
+      final receiptFile = File('${file.path}.summary');
+      if (!await receiptFile.exists() || await receiptFile.length() > 4096) {
+        return false;
+      }
+      final decoded = jsonDecode(await receiptFile.readAsString());
+      if (decoded is! Map<String, dynamic>) return false;
+      if (decoded['bookId'] != book.id.toString()) return false;
+      final chunks = decoded['chunkCount'];
+      final vectors = decoded['vectorCount'];
+      if (chunks is! int || chunks <= 0 || vectors is! int) return false;
+      if (vectors != 0 && vectors != chunks) return false;
+
+      final source = File(book.fileFullPath);
+      final stat = await source.stat();
+      if (stat.type != FileSystemEntityType.file) return false;
+      final size = decoded['sourceSize'];
+      if (size is int && size != stat.size) return false;
+      final modified = decoded['sourceModified'];
+      if (modified is int &&
+          modified != stat.modified.microsecondsSinceEpoch) {
+        return false;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<KnowledgeIndexSnapshot?> loadSnapshot(Book book) async {
