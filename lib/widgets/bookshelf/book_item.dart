@@ -113,9 +113,12 @@ class _BookItemState extends ConsumerState<BookItem> {
             }) ??
             BookSyncStatusEnum.checking;
 
-    return AnimatedBuilder(
-      animation: bookKnowledgeIndexQueue,
-      builder: (context, _) {
+    // Only this book's queue changes should rebuild the card. The old global
+    // AnimatedBuilder repainted every visible tile on each progress tick.
+    return ValueListenableBuilder<int>(
+      valueListenable:
+          BookKnowledgeIndexQueue.itemNotifier(book.id),
+      builder: (context, _, __) {
         final queueItem = bookKnowledgeIndexQueue.itemFor(book.id);
         final item = GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -123,6 +126,10 @@ class _BookItemState extends ConsumerState<BookItem> {
               ? toggleSelection
               : () => pushToReadingPage(ref, context, book),
           onSecondaryTap: toggleSelection,
+          // A long press now has a useful meaning: enter multi-select. It must
+          // not kick off a drag (the old LongPressDraggable vibrated and lifted
+          // a floating cover on the first long press, causing mis-taps).
+          onLongPress: selectionMode ? null : toggleSelection,
           child: widget.listMode
               ? Padding(
                   padding: const EdgeInsets.symmetric(vertical: 14),
@@ -371,11 +378,16 @@ class _BookItemState extends ConsumerState<BookItem> {
                   ],
                 ),
         );
-        if (onSelectionChanged == null) return item;
+        // Dragging is only armed in multi-select mode. Wrapping normal-mode
+        // tiles in a Draggable would steal scrolling: any finger travel past
+        // kTouchSlop would claim the gesture. In multi-select, Flutter's
+        // Draggable starts only after the pointer moves a short distance, so a
+        // stationary long press can never start an accidental drag.
+        if (onSelectionChanged == null || !selectionMode) return item;
         final dragged = selected && widget.dragBooks.isNotEmpty
             ? List<Book>.unmodifiable(widget.dragBooks)
             : <Book>[book];
-        return LongPressDraggable<List<Book>>(
+        return Draggable<List<Book>>(
           data: dragged,
           maxSimultaneousDrags: 1,
           rootOverlay: true,
