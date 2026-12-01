@@ -8,6 +8,7 @@ import 'package:anx_reader/l10n/modu_strings.dart';
 import 'package:anx_reader/dao/book.dart';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/providers/book_list.dart';
+import 'package:anx_reader/providers/sync_status.dart';
 import 'package:anx_reader/service/knowledge/book_knowledge_index_queue.dart';
 import 'package:anx_reader/service/knowledge/book_knowledge_index_service.dart';
 import 'package:anx_reader/service/knowledge/local_book_requirement.dart';
@@ -385,4 +386,97 @@ Future<bool> _deleteIfPresent(File file) async {
     AnxLog.severe('Failed to delete ${file.path}: $error\n$stackTrace');
     return false;
   }
+}
+
+/// Finds shelf books whose original file has disappeared from the device.
+/// WebDAV "remote only" books are excluded: their local copy is intentionally
+/// absent and the reader downloads them on demand, so they are not stale.
+/// A synchronous scan is acceptable here because it runs once on a tap, not
+/// on every widget rebuild.
+List<Book> findMissingLocalBooks(
+  Iterable<Book> books,
+  Iterable<int> remoteOnlyIds,
+) {
+  final remoteOnly = remoteOnlyIds.toSet();
+  return books.where((book) {
+    if (book.isDeleted || remoteOnly.contains(book.id)) return false;
+    return !File(book.fileFullPath).existsSync();
+  }).toList(growable: false);
+}
+
+/// Called when the user taps a book whose file no longer exists. Offers to
+/// remove that book from the shelf together with every other stale book, then
+/// performs the removal (keeping originals/history/covers). Returns true when
+/// a removal actually happened, so the caller must not open the reader.
+Future<bool> promptRemoveStaleBooks(
+  BuildContext context,
+  WidgetRef ref,
+  Book tapped, {
+  required Iterable<Book> allBooks,
+  required Iterable<int> remoteOnlyIds,
+}) async {
+  final missing = findMissingLocalBooks(allBooks, remoteOnlyIds);
+  if (missing.isEmpty) return false;
+
+  final extra = missing.where((book) => book.id != tapped.id).length;
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Text(ModuStrings.text(
+          dialogContext, '原文件已丢失', 'Original file is missing')),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(ModuStrings.format(
+              dialogContext,
+              '《{title}》的原文件已不存在，无法打开阅读。',
+              'The original file of "{title}" no longer exists and cannot be opened.',
+              values: {'title': tapped.title},
+            )),
+            const SizedBox(height: 10),
+            if (extra > 0)
+              Text(
+                ModuStrings.format(
+                  dialogContext,
+                  '另外还有 {count} 本书的原文件也不存在，是否一并从书架移出？',
+                  '{count} other books are also missing their files. Remove all of them from the shelf?',
+                  values: {'count': extra},
+                ),
+              )
+            else
+              Text(ModuStrings.text(dialogContext, '是否从书架移出这本书？',
+                  'Remove this book from the shelf?')),
+            const SizedBox(height: 6),
+            Text(
+              ModuStrings.text(
+                dialogContext,
+                '只移除书架记录，不删除任何文件；阅读历史与封面会保留。',
+                'Only shelf records are removed. No files are deleted; history and covers are kept.',
+              ),
+              style: Theme.of(dialogContext).textTheme.bodySmall,
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: Text(ModuStrings.text(dialogContext, '取消', 'Cancel')),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: Text(ModuStrings.text(dialogContext, '移出书架', 'Remove')),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true) return false;
+  await deleteBooksFromBookshelf(
+    ref,
+    missing,
+    mode: DeleteBookMode.referenceOnly,
+  );
+  return true;
 }
