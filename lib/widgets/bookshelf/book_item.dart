@@ -378,16 +378,17 @@ class _BookItemState extends ConsumerState<BookItem> {
                   ],
                 ),
         );
-        // Dragging is only armed in multi-select mode. Wrapping normal-mode
-        // tiles in a Draggable would steal scrolling: any finger travel past
-        // kTouchSlop would claim the gesture. In multi-select, Flutter's
-        // Draggable starts only after the pointer moves a short distance, so a
-        // stationary long press can never start an accidental drag.
+        // Dragging is armed only in multi-select mode and only after a long
+        // press followed by a short drag. A plain Draggable claims the gesture
+        // as soon as the finger travels past kTouchSlop, which steals grid
+        // scrolling and selects books by accident. LongPressDraggable keeps
+        // the scroll recognizer alive for normal swipes in selection mode,
+        // while still requiring a deliberate long-press+move to start a drag.
         if (onSelectionChanged == null || !selectionMode) return item;
         final dragged = selected && widget.dragBooks.isNotEmpty
             ? List<Book>.unmodifiable(widget.dragBooks)
             : <Book>[book];
-        return Draggable<List<Book>>(
+        return LongPressDraggable<List<Book>>(
           data: dragged,
           maxSimultaneousDrags: 1,
           rootOverlay: true,
