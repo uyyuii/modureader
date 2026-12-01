@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:anx_reader/utils/import_book.dart' show saveImageBytesToLocal;
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:archive/archive_io.dart' hide ZLibDecoder;
-import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
@@ -14,11 +14,42 @@ import 'package:xml/xml.dart';
 
 typedef _CoverBytes = ({Uint8List bytes, String extension});
 
-/// Top-level entry points for [compute]. Zip parsing and image decoding are
-/// CPU/memory heavy; running them on the UI isolate made a 1000-book import
-/// freeze when it reached a book with a large or malformed cover.
-Future<_CoverBytes?> _epubCoverOffUi(String path) =>
-    LightweightCoverExtractor.epubCoverForIsolate(path);
+class _CoverJobRequest {
+  const _CoverJobRequest(this.id, this.path);
+  final int id;
+  final String path;
+}
+
+typedef _CoverJobReply = ({int id, _CoverBytes? bytes});
+
+/// A long-lived worker: zip parsing and image decoding are CPU/memory heavy.
+/// The previous `compute()` call spawned and tore down one isolate per book,
+/// so a 1000-book directory import paid 1000 isolate startups. Two reusable
+/// isolates keep the work off the UI thread with bounded concurrency.
+void _coverWorkerEntry(SendPort mainPort) async {
+  final receivePort = ReceivePort();
+  mainPort.send(receivePort.sendPort);
+  await for (final message in receivePort) {
+    if (message is! _CoverJobRequest) continue;
+    _CoverBytes? result;
+    try {
+      result = await LightweightCoverExtractor.epubCoverForIsolate(message.path);
+    } catch (_) {
+      result = null;
+    }
+    mainPort.send((id: message.id, bytes: result));
+  }
+}
+
+class _CoverWorker {
+  const _CoverWorker(this.index, this.isolate, this.port, this.responsePort);
+
+  final int index;
+  final Isolate isolate;
+  final SendPort port;
+  final ReceivePort responsePort;
+  int pending = 0;
+}
 
 /// Extracts a cover directly from the book file on disk, without a WebView.
 ///
@@ -49,14 +80,84 @@ class LightweightCoverExtractor {
 
   /// Decoding a 10000x10000 JPEG allocates ~400MB of RGBA. A cover never
   /// needs that; reject by dimensions *before* calling img.decodeImage.
-  /// 4096x4096 (16M px) is generous for a book cover.
+  /// The pixel budget stays at 16M (the real OOM guard). The edge alone was
+  /// raised from 4096 to 5000: tall scans such as 3157x4465 (14.1M px) are
+  /// legitimate front covers, and the 16M budget still rejects anything
+  /// that would allocate an unreasonable bitmap. Decoding happens on a
+  /// worker isolate and saveImageBytesToLocal re-encodes at <=600x900,
+  /// so admitting these covers costs no UI-frame memory.
   static const int _maxImagePixels = 16 * 1024 * 1024;
-  static const int _maxImageEdge = 4096;
+  static const int _maxImageEdge = 5000;
 
   /// The startup legacy repair and the cover widget's lazy request can target
   /// the same row at the same time. Share the work so only one file is written.
   static final Map<int, Future<String?>> _inFlight =
       <int, Future<String?>>{};
+
+  // Reusable worker isolates and their in-flight jobs. Two workers are enough
+  // to overlap I/O and inflate without exhausting memory on a phone.
+  static const int _workerCount = 2;
+  static final List<_CoverWorker?> _workers =
+      List<_CoverWorker?>.filled(_workerCount, null);
+  static final Map<int, Completer<_CoverBytes?>> _jobs =
+      <int, Completer<_CoverBytes?>>{};
+  static final Map<int, _CoverWorker> _jobWorkers = <int, _CoverWorker>{};
+  static int _nextJobId = 0;
+
+  static Future<_CoverWorker> _workerAt(int index) async {
+    final existing = _workers[index];
+    if (existing != null) return existing;
+    final ready = Completer<SendPort>();
+    final responsePort = ReceivePort();
+    responsePort.listen((message) {
+      if (message is SendPort) {
+        if (!ready.isCompleted) ready.complete(message);
+        return;
+      }
+      if (message is! _CoverJobReply) return;
+      final worker = _jobWorkers.remove(message.id);
+      if (worker != null && worker.pending > 0) worker.pending--;
+      final completer = _jobs.remove(message.id);
+      if (completer != null && !completer.isCompleted) {
+        completer.complete(message.bytes);
+      }
+    });
+    final isolate = await Isolate.spawn(
+      _coverWorkerEntry,
+      responsePort.sendPort,
+      onError: responsePort.sendPort,
+      onExit: responsePort.sendPort,
+    );
+    final sendPort = await ready.future.timeout(const Duration(seconds: 15));
+    final worker = _CoverWorker(index, isolate, sendPort, responsePort);
+    _workers[index] = worker;
+    return worker;
+  }
+
+  static Future<_CoverBytes?> _extractOnWorker(String path) async {
+    final first = await _workerAt(0);
+    final second = await _workerAt(1);
+    final worker = first.pending <= second.pending ? first : second;
+    final id = ++_nextJobId;
+    final completer = Completer<_CoverBytes?>();
+    _jobs[id] = completer;
+    _jobWorkers[id] = worker;
+    worker.pending++;
+    worker.port.send(_CoverJobRequest(id, path));
+    try {
+      return await completer.future.timeout(const Duration(seconds: 45));
+    } on TimeoutException catch (_) {
+      // A malformed book must never block the queue forever. Drop this job
+      // and restart the worker so the next book still gets a clean isolate.
+      _jobs.remove(id);
+      _jobWorkers.remove(id);
+      if (worker.pending > 0) worker.pending--;
+      worker.isolate.kill(priority: Isolate.immediate);
+      worker.responsePort.close();
+      _workers[worker.index] = null;
+      return null;
+    }
+  }
 
   /// Returns the database-relative cover path, or null when the format is
   /// unsupported or the book has no usable embedded cover.
@@ -83,9 +184,9 @@ class LightweightCoverExtractor {
       switch (format) {
         case 'epub':
           // Zip central-directory parsing + candidate image decoding are
-          // synchronous CPU work. Keep them off the UI isolate so a bulk
-          // import with one oversize/malformed cover cannot freeze the app.
-          final found = await compute(_epubCoverOffUi, fileFullPath);
+          // synchronous CPU work. The reusable worker isolates keep them off
+          // the UI thread without paying one spawn per book.
+          final found = await _extractOnWorker(fileFullPath);
           if (found == null) return null;
           bytes = found.bytes;
           imageExtension = found.extension;
@@ -101,12 +202,8 @@ class LightweightCoverExtractor {
       return null;
     }
     if (bytes == null || bytes.isEmpty || _tooManyPixels(bytes)) return null;
-    // `image` cannot decode SVG; a FileImage could never display it.
-    try {
-      if (img.decodeImage(bytes) == null) return null;
-    } catch (_) {
-      return null;
-    }
+    // EPUB candidates are already decoded and validated inside the worker;
+    // decoding them again on the UI isolate was pure frame-time waste.
     return (bytes: bytes, extension: imageExtension);
   }
 
@@ -291,7 +388,7 @@ class LightweightCoverExtractor {
   // EPUB: only the zip central directory and the chosen cover entry are read.
   // ---------------------------------------------------------------------------
 
-  /// Public bridge used by the top-level [compute] entry point.
+  /// Public bridge used by the long-lived cover workers.
   static Future<_CoverBytes?> epubCoverForIsolate(String path) =>
       _epubCover(path);
 
@@ -646,9 +743,9 @@ class LightweightCoverExtractor {
     return null;
   }
 
-  /// Refuse to decode images that would allocate hundreds of MB. A book cover
-  /// never needs more than 4096px on an edge, so this safely drops the
-  /// pathological images that froze large imports without touching real ones.
+  /// Refuse to decode images that would allocate hundreds of MB. The 16M-pixel
+  /// budget (plus a 5000px edge) drops pathological images that froze large
+  /// imports, while admitting legitimate tall scans up to 14M pixels.
   static bool _tooManyPixels(Uint8List bytes) {
     final dims = _imageDimensions(bytes);
     if (dims == null) return false;
