@@ -33,6 +33,9 @@ class _BookOpenedFolderState extends ConsumerState<BookOpenedFolder> {
   bool selectionMode = false;
   final selectedIds = <int>{};
   List<Book> books = [];
+  // Sorting used to run inside build(), so every unrelated rebuild re-sorted
+  // the whole folder with pinyin conversion. Keep it data-driven instead.
+  List<Book> _sortedBooks = [];
   late TextEditingController _nameController;
   String currentGroupName = "";
   bool _movingOut = false;
@@ -53,6 +56,7 @@ class _BookOpenedFolderState extends ConsumerState<BookOpenedFolder> {
       setState(() {
         books.removeWhere((entry) => ids.contains(entry.id));
         selectedIds.removeAll(ids);
+        _applySort();
         _movingOut = false;
       });
       if (books.isEmpty) Navigator.of(context).pop();
@@ -99,10 +103,22 @@ class _BookOpenedFolderState extends ConsumerState<BookOpenedFolder> {
               ),
       );
 
+  void _applySort() {
+    if (books.isEmpty) {
+      _sortedBooks = books;
+      return;
+    }
+    _sortedBooks = applyBookshelfPins(
+      [BookList().sortBooks(List.of(books))],
+      ref.read(bookshelfPinsProvider),
+    ).single;
+  }
+
   @override
   void initState() {
     super.initState();
     books = List.of(widget.books);
+    _applySort();
     currentGroupName = widget.groupName;
     _nameController = TextEditingController(text: currentGroupName);
   }
@@ -149,13 +165,13 @@ class _BookOpenedFolderState extends ConsumerState<BookOpenedFolder> {
       setState(() {
         books = latest;
         selectedIds.retainAll(latest.map((book) => book.id));
+        _applySort();
       });
     });
-    final pins = ref.watch(bookshelfPinsProvider);
-    if (books.isNotEmpty) {
-      books = applyBookshelfPins([BookList().sortBooks(List.of(books))], pins)
-          .single;
-    }
+    ref.listen(bookshelfPinsProvider, (_, __) {
+      if (!mounted) return;
+      setState(_applySort);
+    });
     final media = MediaQuery.of(context);
     const outerInset = 12.0;
     const contentInset = 12.0;
@@ -268,14 +284,14 @@ class _BookOpenedFolderState extends ConsumerState<BookOpenedFolder> {
               crossAxisSpacing: gridCrossSpacing,
               mainAxisSpacing: gridMainSpacing,
             ),
-            itemCount: books.length,
+            itemCount: _sortedBooks.length,
             itemBuilder: (context, index) => Stack(
                   children: [
                     BookItem(
-                      key: ValueKey(books[index].id),
-                      book: books[index],
+                      key: ValueKey(_sortedBooks[index].id),
+                      book: _sortedBooks[index],
                       selectionMode: selectionMode,
-                      selected: selectedIds.contains(books[index].id),
+                      selected: selectedIds.contains(_sortedBooks[index].id),
                       dragBooks: books
                           .where((book) => selectedIds.contains(book.id))
                           .toList(),
@@ -297,7 +313,7 @@ class _BookOpenedFolderState extends ConsumerState<BookOpenedFolder> {
                             right: 0,
                             top: 0,
                             child: IconButton(
-                              onPressed: () => _moveOut([books[index]]),
+                              onPressed: () => _moveOut([_sortedBooks[index]]),
                               icon: const Icon(
                                 Icons.remove_circle,
                                 size: 30,
