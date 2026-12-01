@@ -325,10 +325,14 @@ class BookBottomSheet extends ConsumerWidget {
 
     final zh = Localizations.localeOf(context).languageCode == 'zh';
     final pinned = ref.watch(bookshelfPinsProvider).contains(bookPinKey(book));
-    final menu = AnimatedBuilder(
-      animation: bookKnowledgeIndexQueue,
-      builder: (context, _) => FutureBuilder<bool>(
-        future: BookKnowledgeIndexService().hasIndex(book),
+    // Only this book's queue changes should rebuild the menu. The old global
+    // AnimatedBuilder repainted the dialog on every unrelated progress tick.
+    // hasIndexQuick reads a tiny receipt + stat instead of hashing the whole
+    // book on the UI isolate, which made opening the menu stall on big EPUBs.
+    final menu = ValueListenableBuilder<int>(
+      valueListenable: BookKnowledgeIndexQueue.itemNotifier(book.id),
+      builder: (context, _, __) => FutureBuilder<bool>(
+        future: BookKnowledgeIndexService().hasIndexQuick(book),
         builder: (context, snapshot) {
           final item = bookKnowledgeIndexQueue.itemFor(book.id);
           final active = item?.status.isActive ?? false;
