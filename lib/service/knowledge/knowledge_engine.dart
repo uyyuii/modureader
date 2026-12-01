@@ -296,12 +296,16 @@ class FileKnowledgeIndexStore implements KnowledgeIndexStore {
   const FileKnowledgeIndexStore(this.file,
       {this.sourceFingerprint,
       this.sourceFingerprintAliases = const [],
+      this.sourceStat,
       this.isSourceCurrent,
       this.isCancelled});
 
   final File file;
   final String? sourceFingerprint;
   final List<String> sourceFingerprintAliases;
+  /// Recorded in the small summary receipt so the shelf badge can reject a
+  /// stale index with two stat calls instead of hashing the whole book.
+  final FileStat? sourceStat;
   final Future<bool> Function()? isSourceCurrent;
   final bool Function()? isCancelled;
 
@@ -417,6 +421,8 @@ class FileKnowledgeIndexStore implements KnowledgeIndexStore {
         'contentHash': snapshot.contentHash,
         'chunkCount': snapshot.chunks.length,
         'vectorCount': snapshot.vectors.length,
+        'sourceSize': sourceStat?.size,
+        'sourceModified': sourceStat?.modified.microsecondsSinceEpoch,
         'size': stat.size,
         'modified': stat.modified.microsecondsSinceEpoch,
         'changed': stat.changed.microsecondsSinceEpoch,
