@@ -33,7 +33,10 @@ class LinkedBookRegistry {
   /// and overwrites whatever cover exists. Returns true when a cover was
   /// written, false when the file has no extractable cover.
   static Future<bool> refreshCover(Book book) async {
-    if (book.id <= 0) return false;
+    // Deleted books keep their thumbnail for the reading history. Never
+    // regenerate or overwrite it: the source file may be gone (delete-source
+    // mode) and the history tile must keep showing the original cover.
+    if (book.id <= 0 || book.isDeleted) return false;
     try {
       final relative = await resetBookCover(book);
       _coverFiles[book.id] = getBasePath(relative);
@@ -74,7 +77,9 @@ class LinkedBookRegistry {
   /// from registration and from the cover widget's build, so it must be cheap,
   /// idempotent, and must never run two extractions for the same row.
   static void requestCover(Book book) {
-    if (book.id <= 0 || !LinkedBooks.isLinked(book.filePath)) return;
+    // A removed book's cover belongs to its history entry and must stay as-is.
+    if (book.id <= 0 || book.isDeleted) return;
+    if (!LinkedBooks.isLinked(book.filePath)) return;
     if (book.coverPath.isNotEmpty && File(book.coverFullPath).existsSync()) {
       return;
     }
@@ -94,7 +99,8 @@ class LinkedBookRegistry {
   /// Schedule an OPF title/author backfill for linked EPUBs that were imported
   /// before metadata parsing existed. A user-edited title is never replaced.
   static void requestMetadata(Book book) {
-    if (book.id <= 0 || !LinkedBooks.isLinked(book.filePath)) return;
+    if (book.id <= 0 || book.isDeleted) return;
+    if (!LinkedBooks.isLinked(book.filePath)) return;
     final path = book.fileFullPath;
     if (p.extension(path).toLowerCase() != '.epub') return;
     if (!_looksLikeFilenameTitle(book.title, path)) return;
@@ -193,6 +199,9 @@ class LinkedBookRegistry {
           // sync download, startup repair) while this item waited in queue.
           // Skip the expensive unzip/render entirely in that case.
           final fresh = await bookDao.selectBookById(book.id);
+          // The book may have been removed while queued. Its cover file is
+          // now part of the history entry and must not be touched.
+          if (fresh.isDeleted) continue;
           if (fresh.coverPath.isNotEmpty &&
               File(fresh.coverFullPath).existsSync()) {
             _coverFiles[book.id] = fresh.coverFullPath;
