@@ -119,6 +119,26 @@ class BookKnowledgeIndexQueue extends ChangeNotifier {
   bool _accepting = true;
   int _automaticGeneration = 0;
 
+  /// Per-book notifiers let a shelf tile watch only its own indexing state.
+  /// The old single ChangeNotifier rebuilt every visible card on each progress
+  /// tick; these let a progress update repaint just the affected card.
+  static final Map<int, ValueNotifier<int>> _itemNotifiers =
+      <int, ValueNotifier<int>>{};
+
+  static ValueNotifier<int> itemNotifier(int bookId) =>
+      _itemNotifiers.putIfAbsent(bookId, () => ValueNotifier<int>(0));
+
+  void _notifyItem(int bookId) {
+    itemNotifier(bookId).value++;
+  }
+
+  void _itemChanged(int bookId) {
+    // A finished/repaired index changes the badge answer; drop the cached one
+    // before subscribers rebuild.
+    BookKnowledgeIndexService.invalidateQuickIndex(bookId);
+    _notifyItem(bookId);
+  }
+
   int get automaticGeneration => _automaticGeneration;
   bool get acceptsAutomatic => _accepting && _automaticIndexingAllowed();
 
@@ -197,6 +217,7 @@ class BookKnowledgeIndexQueue extends ChangeNotifier {
     _pending.add(book.id);
     _settled[book.id] = Completer<void>();
     notifyListeners();
+    _notifyItem(book.id);
     unawaited(_drain());
     return true;
   }
@@ -223,6 +244,7 @@ class BookKnowledgeIndexQueue extends ChangeNotifier {
       );
       _completeSettlement(bookId);
       notifyListeners();
+      _itemChanged(bookId);
       return;
     }
 
@@ -230,6 +252,7 @@ class BookKnowledgeIndexQueue extends ChangeNotifier {
       status: BookKnowledgeQueueStatus.cancelling,
     );
     notifyListeners();
+    _notifyItem(bookId);
     await _settled[bookId]?.future;
   }
 
@@ -238,7 +261,10 @@ class BookKnowledgeIndexQueue extends ChangeNotifier {
     _pending.remove(bookId);
     _cancelRequested.remove(bookId);
     _settled.remove(bookId);
-    if (_items.remove(bookId) != null) notifyListeners();
+    if (_items.remove(bookId) != null) {
+      notifyListeners();
+      _itemChanged(bookId);
+    }
   }
 
   void clearFinished() {
@@ -250,6 +276,7 @@ class BookKnowledgeIndexQueue extends ChangeNotifier {
       _items.remove(id);
       _cancelRequested.remove(id);
       _settled.remove(id);
+      _itemChanged(id);
     }
     if (finishedIds.isNotEmpty) notifyListeners();
   }
@@ -277,6 +304,7 @@ class BookKnowledgeIndexQueue extends ChangeNotifier {
           clearError: true,
         );
         notifyListeners();
+        _notifyItem(bookId);
 
         try {
           final result = await _worker(
@@ -322,6 +350,8 @@ class BookKnowledgeIndexQueue extends ChangeNotifier {
           _cancelRequested.remove(bookId);
           _completeSettlement(bookId);
           notifyListeners();
+          // A finished job means the badge may now be indexed.
+          _itemChanged(bookId);
         }
 
         // Match ReadAny's pipeline: always yield between books so navigation
@@ -355,6 +385,7 @@ class BookKnowledgeIndexQueue extends ChangeNotifier {
       total: total,
     );
     notifyListeners();
+    _notifyItem(bookId);
   }
 
   void _completeSettlement(int bookId) {
