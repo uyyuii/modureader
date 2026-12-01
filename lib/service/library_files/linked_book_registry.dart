@@ -17,9 +17,23 @@ import 'package:path/path.dart' as p;
 /// the file stays where it is, while the existing Book row carries reading
 /// progress, status, covers and history.
 class LinkedBookRegistry {
-  /// Bumped after a background cover extraction lands. Cover widgets listen to
-  /// this so the placeholder is replaced without a full bookshelf reload.
+  /// Legacy global bump, kept for callers outside the shelf. Shelf widgets use
+  /// the per-book notifier below so one extracted cover does not rebuild every
+  /// visible card in a 1000-book library.
   static final ValueNotifier<int> coverVersion = ValueNotifier<int>(0);
+
+  /// One notifier per book: only the card whose cover/metadata changed is
+  /// repainted. Notifiers are created lazily so an idle shelf costs nothing.
+  static final Map<int, ValueNotifier<int>> _bookNotifiers =
+      <int, ValueNotifier<int>>{};
+
+  static ValueNotifier<int> bookNotifier(int bookId) =>
+      _bookNotifiers.putIfAbsent(bookId, () => ValueNotifier<int>(0));
+
+  static void _notifyBook(int bookId) {
+    final notifier = _bookNotifiers[bookId];
+    if (notifier != null) notifier.value++;
+  }
 
   /// Covers generated during this session, keyed by book id. The Book held by
   /// a widget is a snapshot taken before the cover existed, so its coverPath
@@ -27,6 +41,11 @@ class LinkedBookRegistry {
   static final Map<int, String> _coverFiles = <int, String>{};
 
   static String? coverFileFor(int bookId) => _coverFiles[bookId];
+
+  /// True when this session already produced a cover, or the database row
+  /// advertises one. Avoids an `existsSync()` in every card rebuild.
+  static bool hasCover(Book book) =>
+      _coverFiles.containsKey(book.id) || book.coverPath.isNotEmpty;
 
   /// Force a fresh cover extraction for a single book, triggered from its
   /// action menu. Unlike [requestCover] this bypasses the cache/attempt caps
@@ -42,8 +61,7 @@ class LinkedBookRegistry {
       _coverFiles[book.id] = getBasePath(relative);
       _coverAttempts.remove(book.id);
       // A manual refresh must repaint immediately, not ride the batch debounce.
-      _coverVersionBumpedOnce = true;
-      coverVersion.value++;
+      _notifyBook(book.id);
       return true;
     } catch (_) {
       return false;
@@ -80,13 +98,10 @@ class LinkedBookRegistry {
     // A removed book's cover belongs to its history entry and must stay as-is.
     if (book.id <= 0 || book.isDeleted) return;
     if (!LinkedBooks.isLinked(book.filePath)) return;
-    if (book.coverPath.isNotEmpty && File(book.coverFullPath).existsSync()) {
-      return;
-    }
-    // A widget may hold an old snapshot with an empty coverPath even though
-    // this session already wrote one. Skip before touching the queue/disk.
-    final sessionCover = _coverFiles[book.id];
-    if (sessionCover != null && File(sessionCover).existsSync()) return;
+    // Session cache + the row's coverPath are enough here. Calling existsSync()
+    // from a build path made every card pay a synchronous stat on every
+    // rebuild; the drain loop below still rechecks the file before extracting.
+    if (hasCover(book)) return;
     if ((_coverAttempts[book.id] ?? 0) >= _maxCoverAttempts) return;
     if (_coverQueue.length >= _maxQueuedCovers ||
         !_coverInFlight.add(book.id)) {
@@ -151,7 +166,7 @@ class LinkedBookRegistry {
           }
           _backfilledTitles[book.id] = title;
           _backfilledAuthors[book.id] = author;
-          _scheduleCoverNotify();
+          _notifyBook(book.id);
         } catch (_) {
           // Unreadable / malformed book: keep the file-name title as-is.
         } finally {
@@ -179,58 +194,65 @@ class LinkedBookRegistry {
     });
   }
 
-  /// Strictly serial: extracting a cover opens and inflates a book file, and
-  /// the native PDF first-page renderer allocates a full-size bitmap. Running
-  /// one at a time keeps a bulk directory scan from exhausting memory. No
-  /// WebView or loopback server is involved any more, so there is no warmup
-  /// delay before the first book.
+  /// Two parallel drain loops: one may be waiting on a file/DB read while the
+  /// other inflates an EPUB on a worker isolate. More concurrency would make a
+  /// bulk scan allocate several full bitmaps at once on a phone.
   static Future<void> _drainCovers() async {
     if (_coverWorkerRunning) return;
     _coverWorkerRunning = true;
     try {
-      while (_coverQueue.isNotEmpty) {
-        final book = _coverQueue.removeFirst();
-        try {
-          if (!await File(book.fileFullPath).exists()) {
-            _coverAttempts[book.id] = (_coverAttempts[book.id] ?? 0) + 1;
-            continue;
-          }
-          // A cover may have been written by another path (normal import,
-          // sync download, startup repair) while this item waited in queue.
-          // Skip the expensive unzip/render entirely in that case.
-          final fresh = await bookDao.selectBookById(book.id);
-          // The book may have been removed while queued. Its cover file is
-          // now part of the history entry and must not be touched.
-          if (fresh.isDeleted) continue;
-          if (fresh.coverPath.isNotEmpty &&
-              File(fresh.coverFullPath).existsSync()) {
-            _coverFiles[book.id] = fresh.coverFullPath;
-            _coverAttempts.remove(book.id);
-            continue;
-          }
-          // resetBookCover now writes cover_path only, so no whole-row
-          // snapshot can clobber group_id/progress assigned by an import.
-          // It returns the persisted relative path, so no second DB query is
-          // needed to build the cache path.
-          final coverPath = await resetBookCover(fresh);
-          if (coverPath.isNotEmpty) {
-            _coverFiles[book.id] = getBasePath(coverPath);
-            _coverAttempts.remove(book.id);
-            _scheduleCoverNotify();
-          } else {
-            _coverAttempts[book.id] = (_coverAttempts[book.id] ?? 0) + 1;
-          }
-        } catch (_) {
-          // Books without an embedded cover throw FormatException. Keep the
-          // placeholder and cap retries so a failing file cannot spin forever.
-          _coverAttempts[book.id] = (_coverAttempts[book.id] ?? 0) + 1;
-          AnxLog.warning('Linked book cover unavailable: ${book.id}');
-        } finally {
-          _coverInFlight.remove(book.id);
-        }
-      }
+      await Future.wait([
+        _coverDrainLoop(),
+        _coverDrainLoop(),
+      ]);
     } finally {
       _coverWorkerRunning = false;
+    }
+  }
+
+  static Future<void> _coverDrainLoop() async {
+    // The check and removeFirst are adjacent with no await between them, so
+    // the two loops cannot claim the same book on Dart's single-threaded event
+    // loop.
+    while (_coverQueue.isNotEmpty) {
+      final book = _coverQueue.removeFirst();
+      try {
+        if (!await File(book.fileFullPath).exists()) {
+          _coverAttempts[book.id] = (_coverAttempts[book.id] ?? 0) + 1;
+          continue;
+        }
+        // A cover may have been written by another path (normal import,
+        // sync download, startup repair) while this item waited in queue.
+        // Skip the expensive unzip/render entirely in that case.
+        final fresh = await bookDao.selectBookById(book.id);
+        // The book may have been removed while queued. Its cover file is
+        // now part of the history entry and must not be touched.
+        if (fresh.isDeleted) continue;
+        if (fresh.coverPath.isNotEmpty &&
+            File(fresh.coverFullPath).existsSync()) {
+          _coverFiles[book.id] = fresh.coverFullPath;
+          _coverAttempts.remove(book.id);
+          _notifyBook(book.id);
+          continue;
+        }
+        // resetBookCover writes cover_path only, so no whole-row snapshot can
+        // clobber group_id/progress assigned by an import.
+        final coverPath = await resetBookCover(fresh);
+        if (coverPath.isNotEmpty) {
+          _coverFiles[book.id] = getBasePath(coverPath);
+          _coverAttempts.remove(book.id);
+          _notifyBook(book.id);
+        } else {
+          _coverAttempts[book.id] = (_coverAttempts[book.id] ?? 0) + 1;
+        }
+      } catch (_) {
+        // Books without an embedded cover throw FormatException. Keep the
+        // placeholder and cap retries so a failing file cannot spin forever.
+        _coverAttempts[book.id] = (_coverAttempts[book.id] ?? 0) + 1;
+        AnxLog.warning('Linked book cover unavailable: ${book.id}');
+      } finally {
+        _coverInFlight.remove(book.id);
+      }
     }
   }
 
