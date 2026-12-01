@@ -224,7 +224,9 @@ class DBHelper {
     if (!_pendingLegacyCoverRepair || _database?.isOpen != true) return;
     _pendingLegacyCoverRepair = false;
     try {
-      final books = await bookDao.selectBooks();
+      // Only live books: a removed book's cover is kept for its history tile
+      // and must never be regenerated (the source file may already be gone).
+      final books = await bookDao.selectNotDeleteBooks();
       for (final book in books) {
         if (!File(book.coverFullPath).existsSync() &&
             File(book.fileFullPath).existsSync()) {
