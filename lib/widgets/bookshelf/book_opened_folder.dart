@@ -236,18 +236,25 @@ class _BookOpenedFolderState extends ConsumerState<BookOpenedFolder> {
                     ),
                   ],
                 )
-              : TextButton(
-                  onPressed: () {
-                    setState(() {
-                      isEditingName = true;
-                    });
-                  },
-                  child: Text(
-                    currentGroupName,
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
+              : Flexible(
+                  child: Tooltip(
+                    message: currentGroupName,
+                    child: TextButton(
+                      onPressed: () {
+                        setState(() {
+                          isEditingName = true;
+                        });
+                      },
+                      child: Text(
+                        currentGroupName,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          height: 1.15,
+                        ),
+                      ),
                     ),
-                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
       content: SizedBox(
