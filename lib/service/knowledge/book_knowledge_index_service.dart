@@ -34,6 +34,17 @@ class BookKnowledgeIndexService {
 
   final BookContentSearchRepository _chapterRepository;
   static final _indexStatusCache = <String, Future<bool>>{};
+  /// Badge-check results live for the whole session, not for the lifetime of a
+  /// scrolled-away card. Rebuilding a tile after scrolling back must not repeat
+  /// the five filesystem calls in [hasIndexQuick]. The source path is part of
+  /// the entry so a re-linked book never inherits a stale answer.
+  static final Map<int, ({String path, bool value})> _quickIndexCache =
+      <int, ({String path, bool value})>{};
+
+  /// Drop a cached badge answer after an index is built, removed or repaired.
+  static void invalidateQuickIndex(int bookId) =>
+      _quickIndexCache.remove(bookId);
+
   static Future<void> _legacyRecoveryTail = Future<void>.value();
 
   File indexFile(int bookId) => File(getBasePath('knowledge/$bookId.json'));
@@ -67,6 +78,17 @@ class BookKnowledgeIndexService {
   /// Full verification still happens in [hasIndex] and in the index/search
   /// paths, so this only affects how quickly the badge is drawn.
   Future<bool> hasIndexQuick(Book book) async {
+    final cached = _quickIndexCache[book.id];
+    if (cached != null && cached.path == book.fileFullPath) {
+      return cached.value;
+    }
+    final result = await _hasIndexQuickUncached(book);
+    _quickIndexCache[book.id] =
+        (path: book.fileFullPath, value: result);
+    return result;
+  }
+
+  Future<bool> _hasIndexQuickUncached(Book book) async {
     try {
       final file = indexFile(book.id);
       if (await indexBuildMarker(file).exists()) return false;
