@@ -28,8 +28,10 @@ class BookCover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Only this book's cover/metadata bumps its notifier. The old global
+    // version rebuilt every visible tile whenever any cover landed.
     return ValueListenableBuilder<int>(
-      valueListenable: LinkedBookRegistry.coverVersion,
+      valueListenable: LinkedBookRegistry.bookNotifier(book.id),
       builder: (context, _, __) => _buildCover(context),
     );
   }
@@ -42,9 +44,11 @@ class BookCover extends StatelessWidget {
     // is still the old snapshot, so prefer the freshly generated file.
     final File file = File(
         LinkedBookRegistry.coverFileFor(book.id) ?? book.coverFullPath);
-    final bool hasCover = file.existsSync();
+    // Session cache / database row are enough for a build. existsSync() on
+    // every rebuild was a synchronous disk stat for every visible card.
+    final bool hasCover = LinkedBookRegistry.hasCover(book);
     if (!hasCover) {
-      // Idempotent, serial, and capped. Rebuilds when a cover lands.
+      // Idempotent, capped, and now served by two reusable worker isolates.
       LinkedBookRegistry.requestCover(book);
     }
     // Older file-browser rows carry the file name as their title. Backfill
@@ -56,18 +60,29 @@ class BookCover extends StatelessWidget {
     Widget child;
 
     if (hasCover) {
-      child = Container(
-        decoration: BoxDecoration(
-          image: DecorationImage(
-            // Decode at thumbnail size instead of the full cover resolution.
-            image: ResizeImage(
-              FileImage(file),
-              width: 400,
-              allowUpscaling: false,
+      child = LayoutBuilder(
+        builder: (context, constraints) {
+          // Decode at the real on-screen size × device pixel ratio. The old
+          // fixed 400px decode wasted ~10x pixels on a 120px shelf tile,
+          // thrashing the 100MB image cache while scrolling a big library.
+          final cellWidth = width ?? constraints.maxWidth;
+          final target = (cellWidth * MediaQuery.devicePixelRatioOf(context))
+              .round()
+              .clamp(96, 600)
+              .toInt();
+          return Container(
+            decoration: BoxDecoration(
+              image: DecorationImage(
+                image: ResizeImage(
+                  FileImage(file),
+                  width: target,
+                  allowUpscaling: false,
+                ),
+                fit: BoxFit.cover,
+              ),
             ),
-            fit: BoxFit.cover,
-          ),
-        ),
+          );
+        },
       );
     } else {
       // Default cover with responsive text and icon
