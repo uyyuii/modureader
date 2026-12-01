@@ -72,6 +72,11 @@ MigrationCheckResult? _migrationCheckResult;
 
 Future<void> main(List<String> arguments) async {
   ModuWidgetsBinding();
+  // Shelf covers are decoded at a handful of quantized widths (96..600), so a
+  // modestly larger cache keeps a long scrolling session from constantly
+  // evicting and re-decoding the same covers. Defaults are 100MB / 1000 images.
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 180 * 1024 * 1024;
+  PaintingBinding.instance.imageCache.maximumSize = 1200;
   listenForExternalBooks();
   externalBookInbox.add(arguments);
   // Listen before storage prompts/migration. The inbox waits for a usable home
