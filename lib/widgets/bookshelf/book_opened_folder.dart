@@ -236,23 +236,24 @@ class _BookOpenedFolderState extends ConsumerState<BookOpenedFolder> {
                     ),
                   ],
                 )
-              : Flexible(
-                  child: Tooltip(
-                    message: currentGroupName,
-                    child: TextButton(
-                      onPressed: () {
-                        setState(() {
-                          isEditingName = true;
-                        });
-                      },
-                      child: Text(
-                        currentGroupName,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          height: 1.15,
-                        ),
+              : Tooltip(
+                  // AlertDialog.title is not a Flex parent. Wrapping this in
+                  // Flexible threw "Incorrect use of ParentDataWidget" and
+                  // left the whole folder dialog blank/gray on Android.
+                  message: currentGroupName,
+                  child: TextButton(
+                    onPressed: () {
+                      setState(() {
+                        isEditingName = true;
+                      });
+                    },
+                    child: Text(
+                      currentGroupName,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        height: 1.15,
                       ),
                     ),
                   ),
