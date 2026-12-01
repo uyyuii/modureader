@@ -42,7 +42,7 @@ void _coverWorkerEntry(SendPort mainPort) async {
 }
 
 class _CoverWorker {
-  const _CoverWorker(this.index, this.isolate, this.port, this.responsePort);
+  _CoverWorker(this.index, this.isolate, this.port, this.responsePort);
 
   final int index;
   final Isolate isolate;
