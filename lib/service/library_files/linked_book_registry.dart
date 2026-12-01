@@ -86,6 +86,9 @@ class LinkedBookRegistry {
   static final Map<int, String> _backfilledAuthors = <int, String>{};
   static final Queue<Book> _metadataQueue = Queue<Book>();
   static final Set<int> _metadataInFlight = <int>{};
+  /// Books already probed this session: a widget rebuild must not re-enqueue
+  /// the same OPF parse, and the file check moves to the async drain loop.
+  static final Set<int> _metadataDone = <int>{};
   static bool _metadataWorkerRunning = false;
 
   static String? titleFor(Book book) => _backfilledTitles[book.id];
@@ -115,11 +118,13 @@ class LinkedBookRegistry {
   /// before metadata parsing existed. A user-edited title is never replaced.
   static void requestMetadata(Book book) {
     if (book.id <= 0 || book.isDeleted) return;
+    if (_metadataDone.contains(book.id)) return;
     if (!LinkedBooks.isLinked(book.filePath)) return;
     final path = book.fileFullPath;
     if (p.extension(path).toLowerCase() != '.epub') return;
     if (!_looksLikeFilenameTitle(book.title, path)) return;
-    if (!File(path).existsSync()) return;
+    // The existsSync() used to live here and ran on every card rebuild.
+    // Enqueue cheaply and let the async drain loop do the file check once.
     if (_metadataQueue.length >= 30 || !_metadataInFlight.add(book.id)) return;
     _metadataQueue.add(book);
     unawaited(_drainMetadata());
@@ -142,14 +147,23 @@ class LinkedBookRegistry {
       while (_metadataQueue.isNotEmpty) {
         final book = _metadataQueue.removeFirst();
         try {
+          // Async availability check replaces the build-path existsSync().
+          if (!await File(book.fileFullPath).exists()) {
+            _metadataDone.add(book.id);
+            continue;
+          }
           final meta = await LightweightCoverExtractor.readEpubMetadata(
             book.fileFullPath,
           );
           final title = meta?.title;
-          if (title == null || title.isEmpty) continue;
+          if (title == null || title.isEmpty) {
+            _metadataDone.add(book.id);
+            continue;
+          }
           // Re-read the row: progress sync may have written a newer snapshot.
           final fresh = await bookDao.selectBookById(book.id);
           if (!_looksLikeFilenameTitle(fresh.title, fresh.fileFullPath)) {
+            _metadataDone.add(book.id);
             continue;
           }
           final author = fresh.author.trim().isEmpty
@@ -166,9 +180,11 @@ class LinkedBookRegistry {
           }
           _backfilledTitles[book.id] = title;
           _backfilledAuthors[book.id] = author;
+          _metadataDone.add(book.id);
           _notifyBook(book.id);
         } catch (_) {
           // Unreadable / malformed book: keep the file-name title as-is.
+          _metadataDone.add(book.id);
         } finally {
           _metadataInFlight.remove(book.id);
         }
