@@ -206,8 +206,8 @@ Future<bool> confirmAndDeleteBooksFromBookshelf(
                 Text(
                   ModuStrings.format(
                     dialogContext,
-                    '请选择对{target}的处理方式。两种操作都会清除封面、阅读记录和本地索引。',
-                    'Choose how to handle {target}. Both options clear covers, reading history and local indexes.',
+                    '请选择对{target}的处理方式。阅读历史和封面缩略图会保留，本地索引会清除。',
+                    'Choose how to handle {target}. Reading history and cover thumbnails are kept; local indexes are cleared.',
                     values: {'target': target},
                   ),
                 ),
@@ -358,7 +358,11 @@ Future<void> deleteBooksFromBookshelf(
       }
     }
     await LinkedBooks.forget(book.filePath);
-    if (!await _deleteIfPresent(File(book.coverFullPath))) failedDeletes++;
+    // Keep the cover thumbnail on purpose: deleted books stay visible in the
+    // reading history (soft delete + includeDeleted query), and the history
+    // tile reads book.coverFullPath. Deleting the file here made those tiles
+    // fall back to the placeholder. The file is small and has no book id in
+    // its name, so it cannot be confused with a live book's cover.
     await BookKnowledgeIndexService().deleteIndex(book);
   }
   await ref.read(bookListProvider.notifier).refresh();
