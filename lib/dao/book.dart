@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:anx_reader/dao/base_dao.dart';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/models/narration_position.dart';
@@ -343,12 +345,22 @@ class BookDao extends BaseDao {
       return const [];
     }
 
-    final placeholders = List.filled(ids.length, '?').join(',');
-    return rawQueryList(
-      'SELECT * FROM $table WHERE ${includeDeleted ? '' : 'is_deleted = 0 AND '}id IN ($placeholders)',
-      arguments: ids,
-      mapper: Book.fromDb,
-    );
+    // SQLite caps host parameters at 999 by default. A 1000+ book shelf with
+    // tag/reading-time filters would otherwise throw "too many SQL variables".
+    const chunkSize = 500;
+    final result = <Book>[];
+    final where = includeDeleted ? '' : 'is_deleted = 0 AND ';
+    for (var start = 0; start < ids.length; start += chunkSize) {
+      final chunk = ids.sublist(
+          start, math.min(start + chunkSize, ids.length));
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      result.addAll(await rawQueryList(
+        'SELECT * FROM $table WHERE $where id IN ($placeholders)',
+        arguments: chunk,
+        mapper: Book.fromDb,
+      ));
+    }
+    return result;
   }
 
   Future<void> updateBookMd5(int bookId, String md5) {
