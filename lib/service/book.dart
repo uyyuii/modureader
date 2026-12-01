@@ -23,6 +23,7 @@ import 'package:anx_reader/providers/ai_chat.dart';
 import 'package:anx_reader/providers/chapter_content_bridge.dart';
 import 'package:anx_reader/providers/current_reading.dart';
 import 'package:anx_reader/providers/sync.dart';
+import 'package:anx_reader/providers/sync_status.dart';
 import 'package:anx_reader/providers/book_list.dart';
 import 'package:anx_reader/providers/toc_search.dart';
 import 'package:anx_reader/service/convert_to_epub/txt/convert_from_txt.dart';
@@ -42,6 +43,7 @@ import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 import 'package:anx_reader/utils/webView/gererate_url.dart';
 import 'package:anx_reader/utils/webView/webview_console_message.dart';
+import 'package:anx_reader/widgets/bookshelf/book_knowledge_actions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -566,17 +568,38 @@ Future<void> pushToReadingPage(
   }
 
   if (!File(book.fileFullPath).existsSync()) {
+    // WebDAV "remote only" books are intentionally absent locally: the reader
+    // downloads them on demand. Keep that path and do not treat them as stale.
+    final syncState = ref.read(syncStatusProvider).valueOrNull;
+    final remoteOnly = syncState?.remoteOnly ?? const <int>[];
+    if (!LinkedBooks.isLinked(book.filePath) &&
+        remoteOnly.contains(book.id)) {
+      ref.read(syncProvider.notifier).downloadBook(book);
+      return;
+    }
+    // Otherwise the original has genuinely vanished. Offer to remove this
+    // book together with every other stale shelf entry (history/covers kept).
+    // If sync status is not loaded yet, pass an empty exclusion set so a
+    // vanished local file is never silently ignored.
+    final removed = await promptRemoveStaleBooks(
+      context,
+      ref,
+      book,
+      allBooks: await bookDao.selectNotDeleteBooks(),
+      remoteOnlyIds: remoteOnly,
+    );
+    if (!context.mounted) return;
+    if (removed) return;
+    // User cancelled: fall back to the original hint for in-place books.
     if (LinkedBooks.isLinked(book.filePath)) {
       AnxToast.show(
         ModuStrings.text(
           context,
-          '原书不可访问。请通过“原位添加”重新选择原书，或使用普通导入。',
-          'Original unavailable. Add it in place again, or import it normally.',
+          '原书不可访问。可长按选择“从书架移出”，或通过“原位添加”重新选择原书。',
+          'Original unavailable. Long-press to remove it from the shelf, or add it in place again.',
         ),
       );
-      return;
     }
-    ref.read(syncProvider.notifier).downloadBook(book);
     return;
   }
 
