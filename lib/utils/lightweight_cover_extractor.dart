@@ -6,12 +6,19 @@ import 'dart:typed_data';
 import 'package:anx_reader/utils/import_book.dart' show saveImageBytesToLocal;
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:archive/archive_io.dart' hide ZLibDecoder;
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
 typedef _CoverBytes = ({Uint8List bytes, String extension});
+
+/// Top-level entry points for [compute]. Zip parsing and image decoding are
+/// CPU/memory heavy; running them on the UI isolate made a 1000-book import
+/// freeze when it reached a book with a large or malformed cover.
+Future<_CoverBytes?> _epubCoverOffUi(String path) =>
+    LightweightCoverExtractor.epubCoverForIsolate(path);
 
 /// Extracts a cover directly from the book file on disk, without a WebView.
 ///
@@ -35,8 +42,16 @@ class LightweightCoverExtractor {
       MethodChannel('com.modu.reader/book_folder');
 
   /// A cover is one small picture, never a whole book. Refuse oversized
-  /// entries so a malformed epub cannot balloon memory.
+  /// entries so a malformed epub cannot balloon memory. 24MiB is kept because
+  /// some z-library EPUBs ship a high-quality 1000x1400 JPEG at ~24MB; the
+  /// real OOM protection is the pixel/edge limit below.
   static const int _maxImageBytes = 24 * 1024 * 1024;
+
+  /// Decoding a 10000x10000 JPEG allocates ~400MB of RGBA. A cover never
+  /// needs that; reject by dimensions *before* calling img.decodeImage.
+  /// 4096x4096 (16M px) is generous for a book cover.
+  static const int _maxImagePixels = 16 * 1024 * 1024;
+  static const int _maxImageEdge = 4096;
 
   /// The startup legacy repair and the cover widget's lazy request can target
   /// the same row at the same time. Share the work so only one file is written.
@@ -67,7 +82,10 @@ class LightweightCoverExtractor {
     try {
       switch (format) {
         case 'epub':
-          final found = await _epubCover(fileFullPath);
+          // Zip central-directory parsing + candidate image decoding are
+          // synchronous CPU work. Keep them off the UI isolate so a bulk
+          // import with one oversize/malformed cover cannot freeze the app.
+          final found = await compute(_epubCoverOffUi, fileFullPath);
           if (found == null) return null;
           bytes = found.bytes;
           imageExtension = found.extension;
@@ -82,7 +100,7 @@ class LightweightCoverExtractor {
       AnxLog.warning('Lightweight cover extraction failed: $error');
       return null;
     }
-    if (bytes == null || bytes.isEmpty) return null;
+    if (bytes == null || bytes.isEmpty || _tooManyPixels(bytes)) return null;
     // `image` cannot decode SVG; a FileImage could never display it.
     try {
       if (img.decodeImage(bytes) == null) return null;
@@ -206,6 +224,11 @@ class LightweightCoverExtractor {
   // ---------------------------------------------------------------------------
   // EPUB: only the zip central directory and the chosen cover entry are read.
   // ---------------------------------------------------------------------------
+
+  /// Public bridge used by the top-level [compute] entry point.
+  static Future<_CoverBytes?> epubCoverForIsolate(String path) =>
+      _epubCover(path);
+
   static Future<_CoverBytes?> _epubCover(String path) async {
     final input = InputFileStream(path);
     try {
@@ -405,6 +428,7 @@ class LightweightCoverExtractor {
       }
 
       bool largeEnough(Uint8List bytes) {
+        if (_tooManyPixels(bytes)) return false;
         try {
           final image = img.decodeImage(bytes);
           if (image == null) return false;
@@ -456,7 +480,9 @@ class LightweightCoverExtractor {
         final key = _matchEntry(headers, resolved);
         if (key == null) continue;
         final bytes = await _entryBytes(headers[key]!);
-        if (bytes == null || !largeEnough(bytes)) continue;
+        if (bytes == null || _tooManyPixels(bytes) || !largeEnough(bytes)) {
+          continue;
+        }
 
         final name = p.posix.basename(resolved).toLowerCase();
         var score = 0.0;
@@ -486,6 +512,83 @@ class LightweightCoverExtractor {
     }
   }
 
+  /// Peek at width/height from JPEG/PNG/GIF/WebP headers without decoding.
+  /// Returns null when the format is unknown (the decoder will then decide).
+  static (int, int)? _imageDimensions(Uint8List b) {
+    if (b.length >= 24 &&
+        b[0] == 0x89 &&
+        b[1] == 0x50 &&
+        b[2] == 0x4e &&
+        b[3] == 0x47) {
+      final w = (b[16] << 24) | (b[17] << 16) | (b[18] << 8) | b[19];
+      final h = (b[20] << 24) | (b[21] << 16) | (b[22] << 8) | b[23];
+      if (w > 0 && h > 0) return (w, h);
+    }
+    if (b.length >= 4 && b[0] == 0xff && b[1] == 0xd8) {
+      var pos = 2;
+      while (pos + 9 < b.length) {
+        if (b[pos] != 0xff) {
+          pos++;
+          continue;
+        }
+        final marker = b[pos + 1];
+        if (marker == 0xd8 ||
+            marker == 0xd9 ||
+            (marker >= 0xd0 && marker <= 0xd7)) {
+          pos += 2;
+          continue;
+        }
+        final segLen = (b[pos + 2] << 8) | b[pos + 3];
+        if (segLen < 2) break;
+        // SOF0..SOF15 except DHT(0xC4), JPG(0xC8), DAC(0xCC).
+        if (marker >= 0xc0 &&
+            marker <= 0xcf &&
+            marker != 0xc4 &&
+            marker != 0xc8 &&
+            marker != 0xcc) {
+          final h = (b[pos + 5] << 8) | b[pos + 6];
+          final w = (b[pos + 7] << 8) | b[pos + 8];
+          if (w > 0 && h > 0) return (w, h);
+        }
+        pos += 2 + segLen;
+      }
+    }
+    if (b.length >= 10 && b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46) {
+      final w = b[6] | (b[7] << 8);
+      final h = b[8] | (b[9] << 8);
+      if (w > 0 && h > 0) return (w, h);
+    }
+    // WebP lossy: "RIFF....WEBPVP8 " followed by a 3-byte frame header.
+    if (b.length >= 30 &&
+        b[0] == 0x52 &&
+        b[1] == 0x49 &&
+        b[2] == 0x46 &&
+        b[3] == 0x46 &&
+        b[8] == 0x57 &&
+        b[9] == 0x45 &&
+        b[10] == 0x42 &&
+        b[11] == 0x50 &&
+        b[12] == 0x56 &&
+        b[13] == 0x50 &&
+        b[14] == 0x38 &&
+        b[15] == 0x20) {
+      final w = b[26] | (b[27] << 8) & 0x3fff;
+      final h = b[28] | (b[29] << 8) & 0x3fff;
+      if (w > 0 && h > 0) return (w, h);
+    }
+    return null;
+  }
+
+  /// Refuse to decode images that would allocate hundreds of MB. A book cover
+  /// never needs more than 4096px on an edge, so this safely drops the
+  /// pathological images that froze large imports without touching real ones.
+  static bool _tooManyPixels(Uint8List bytes) {
+    final dims = _imageDimensions(bytes);
+    if (dims == null) return false;
+    final (w, h) = dims;
+    return w > _maxImageEdge || h > _maxImageEdge || w * h > _maxImagePixels;
+  }
+
   /// Try one candidate. Images are decoded directly; XHTML/SVG cover pages
   /// have their <img>/<image> resolved and tried immediately in place (with a
   /// depth guard) instead of being appended behind unrelated images.
@@ -507,7 +610,7 @@ class LightweightCoverExtractor {
     final key = _matchEntry(headers, candidate);
     if (key == null) return null;
     final bytes = await _entryBytes(headers[key]!);
-    if (bytes == null) return null;
+    if (bytes == null || _tooManyPixels(bytes)) return null;
     try {
       if (img.decodeImage(bytes) == null) return null;
     } catch (_) {
