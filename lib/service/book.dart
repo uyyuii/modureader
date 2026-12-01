@@ -773,6 +773,12 @@ Future<void> getBookMetadata(
   if (classificationOnly && (book == null || coverOnly)) {
     throw ArgumentError('Classification requires an existing book');
   }
+  // A truncated EPUB still starts with `PK`, so foliate-js kept waiting for
+  // metadata that could never arrive. Check the ZIP directory first and
+  // report a clear error instead of leaving the import dialog spinning.
+  if (path.extension(file.path).toLowerCase() == '.epub') {
+    await LightweightCoverExtractor.validateEpubZip(file.path);
+  }
   final serverFileName = Server().setTempFile(file);
   final result = Completer<Map<String, dynamic>>();
   void fail(Object error) {
