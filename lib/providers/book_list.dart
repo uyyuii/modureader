@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/dao/book.dart';
 import 'package:anx_reader/dao/tag.dart';
@@ -21,42 +23,51 @@ part 'book_list.g.dart';
 @riverpod
 class BookList extends _$BookList {
   String? _query;
+
+  /// Pinyin conversion is comparatively expensive; the old comparator ran it
+  /// O(n log n) times for every refresh. Cache per title/author/file name.
+  static final Map<String, String> _pinyinCache = <String, String>{};
+
+  String _pinyin(String value) {
+    final cached = _pinyinCache[value];
+    if (cached != null) return cached;
+    final converted = (() {
+      try {
+        return PinyinHelper.getPinyin(value,
+            format: PinyinFormat.WITHOUT_TONE);
+      } catch (_) {
+        return value;
+      }
+    })();
+    if (_pinyinCache.length > 4000) _pinyinCache.clear();
+    return _pinyinCache[value] = converted;
+  }
+
   List<List<Book>> groupBooks(List<Book> books) {
-    var groupedBooks = <List<Book>>[];
-    for (var book in books) {
-      if (book.groupId == 0) {
-        groupedBooks.add([book]);
+    // The old firstWhere over a growing list was O(n * groups). A map makes
+    // group lookup O(1) while the result list keeps first-appearance order.
+    final byGroupId = <int, List<Book>>{};
+    final result = <List<Book>>[];
+    for (final book in books) {
+      final id = book.groupId;
+      if (id == 0) {
+        result.add([book]);
+        continue;
+      }
+      final existing = byGroupId[id];
+      if (existing == null) {
+        final created = <Book>[book];
+        byGroupId[id] = created;
+        result.add(created);
       } else {
-        var existingGroup = groupedBooks.firstWhere(
-          (group) => group.first.groupId == book.groupId,
-          orElse: () => [],
-        );
-        if (existingGroup.isEmpty) {
-          groupedBooks.add([book]);
-        } else {
-          existingGroup.add(book);
-        }
+        existing.add(book);
       }
     }
-    return groupedBooks;
+    return result;
   }
 
-  int getChineseCompareResult(String a, String b) {
-    String pinyina = '';
-    String pinyinb = '';
-    try {
-      pinyina = PinyinHelper.getPinyin(a, format: PinyinFormat.WITHOUT_TONE);
-    } catch (e) {
-      pinyina = a;
-    }
-    try {
-      pinyinb = PinyinHelper.getPinyin(b, format: PinyinFormat.WITHOUT_TONE);
-    } catch (e) {
-      pinyinb = b;
-    }
-
-    return pinyina.compareTo(pinyinb);
-  }
+  int getChineseCompareResult(String a, String b) =>
+      _pinyin(a).compareTo(_pinyin(b));
 
   /// Linked books keep an opaque key in `filePath`; resolve it so directory
   /// libraries are sorted by the real on-disk name instead of a UUID.
@@ -85,19 +96,38 @@ class BookList extends _$BookList {
         Prefs().recentReadFirstWhenFileNameSort;
     final now = DateTime.now();
     final window = Duration(days: Prefs().recentReadWindowDays);
+
+    // Precompute every expensive comparator input once. Pinyin conversion and
+    // linked-path resolution used to run O(n log n) times per refresh.
+    final keys = IdentityHashMap<
+        Book, ({bool recent, String key, String fileName})>();
+    for (final book in books) {
+      final name = field == SortFieldEnum.fileName ? _fileNameOf(book) : '';
+      keys[book] = (
+        recent: _isRecentlyRead(book, now, window),
+        key: switch (field) {
+          SortFieldEnum.title => _pinyin(book.title),
+          SortFieldEnum.author => _pinyin(book.author),
+          SortFieldEnum.fileName => _pinyin(name),
+          _ => '',
+        },
+        fileName: name,
+      );
+    }
+
     books.sort((a, b) {
-      if (recentFirst) {
-        final ra = _isRecentlyRead(a, now, window);
-        final rb = _isRecentlyRead(b, now, window);
-        if (ra != rb) return ra ? -1 : 1;
+      final left = keys[a]!;
+      final right = keys[b]!;
+      if (recentFirst && left.recent != right.recent) {
+        return left.recent ? -1 : 1;
       }
       int compareResult;
       switch (field) {
         case SortFieldEnum.title:
-          compareResult = getChineseCompareResult(a.title, b.title);
+          compareResult = left.key.compareTo(right.key);
           break;
         case SortFieldEnum.author:
-          compareResult = getChineseCompareResult(a.author, b.author);
+          compareResult = left.key.compareTo(right.key);
           break;
         case SortFieldEnum.lastReadTime:
           compareResult = a.lastReadTime.compareTo(b.lastReadTime);
@@ -114,8 +144,10 @@ class BookList extends _$BookList {
           compareResult = a.createTime.compareTo(b.createTime);
           break;
         case SortFieldEnum.fileName:
-          compareResult =
-              getChineseCompareResult(_fileNameOf(a), _fileNameOf(b));
+          compareResult = left.key.compareTo(right.key);
+          if (compareResult == 0) {
+            compareResult = left.fileName.compareTo(right.fileName);
+          }
           if (compareResult == 0) {
             compareResult =
                 (a.md5 ?? a.filePath).compareTo(b.md5 ?? b.filePath);
