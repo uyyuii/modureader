@@ -372,8 +372,10 @@ class LocalFolderSync {
       final binding = jobs[path]!;
       onProgress?.call(index, paths.length, binding.title);
       try {
-        final book =
-            await LinkedBookRegistry.ensurePath(path, knownBooks: known);
+        // One malformed/large book must not stall a 1000-file sync forever.
+        final book = await LinkedBookRegistry.ensurePath(path,
+                knownBooks: known)
+            .timeout(const Duration(seconds: 15));
         if (!knownIds.contains(book.id)) {
           added++;
           knownIds.add(book.id);
@@ -387,6 +389,10 @@ class LocalFolderSync {
       } catch (error) {
         failed++;
         AnxLog.warning('Folder sync could not add $path: $error');
+      }
+      // Don't flood the UI with a setState per file during a huge sync.
+      if ((index + 1) % 20 == 0) {
+        await Future<void>.delayed(Duration.zero);
       }
     }
     onProgress?.call(paths.length, paths.length, '');
