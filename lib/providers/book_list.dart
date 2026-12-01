@@ -1,5 +1,3 @@
-import 'dart:collection';
-
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/dao/book.dart';
 import 'package:anx_reader/dao/tag.dart';
@@ -99,8 +97,7 @@ class BookList extends _$BookList {
 
     // Precompute every expensive comparator input once. Pinyin conversion and
     // linked-path resolution used to run O(n log n) times per refresh.
-    final keys = IdentityHashMap<
-        Book, ({bool recent, String key, String fileName})>();
+    final keys = <Book, ({bool recent, String key, String fileName})>{};
     for (final book in books) {
       final name = field == SortFieldEnum.fileName ? _fileNameOf(book) : '';
       keys[book] = (
