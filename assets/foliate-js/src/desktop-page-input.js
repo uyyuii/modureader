@@ -31,15 +31,19 @@ export function readerShortcutAction(event, bindings) {
   return bindings?.[`${modifiers}:${key}`] ?? null;
 }
 
-export function desktopDragDirection(dx, dy) {
+export function desktopDragDirection(dx, dy, writingMode) {
   if (![dx, dy].every(Number.isFinite)) return 0;
   const distance = Math.max(Math.abs(dx), Math.abs(dy));
   if (distance < 48 || Math.abs(Math.abs(dx) - Math.abs(dy)) < distance * .2) return 0;
+  if (writingMode === 'vertical-rl' || writingMode === 'vertical-lr') {
+    if (Math.abs(dx) <= Math.abs(dy)) return 0;
+    return (dx > 0) === (writingMode === 'vertical-rl') ? 1 : -1;
+  }
   return (Math.abs(dx) > Math.abs(dy) ? dx : dy) < 0 ? 1 : -1;
 }
 
 export function installDesktopPageInput(doc, { enabled, turnPage, hasSelection,
-  dragEnabled = enabled, nativeKeysEnabled = enabled,
+  dragEnabled = enabled, nativeKeysEnabled = enabled, pageWritingMode = () => null,
   focusOnPointerDown = () => false, ctrlBrackets = () => false,
   shortcuts = () => null, onAction = () => {}, panArrow = () => false }) {
   let pointer = null;
@@ -105,7 +109,7 @@ export function installDesktopPageInput(doc, { enabled, turnPage, hasSelection,
     cancel();
     if (!start || e.pointerId !== start.id || e.button !== 0 ||
         !dragEnabled() || doc.pdfZoomGestureActive?.() || selected() || interactive(e)) return;
-    const direction = desktopDragDirection(e.clientX - start.x, e.clientY - start.y);
+    const direction = desktopDragDirection(e.clientX - start.x, e.clientY - start.y, pageWritingMode());
     if (!direction) return;
     consume(e);
     suppressClickUntil = Date.now() + 400;

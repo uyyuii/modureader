@@ -121,6 +121,20 @@ class _BookOpenedFolderState extends ConsumerState<BookOpenedFolder> {
     _applySort();
     currentGroupName = widget.groupName;
     _nameController = TextEditingController(text: currentGroupName);
+    // Deletion refreshes the shelf provider; keep this folder route open and
+    // drop only the books that no longer exist instead of jumping back out.
+    ref.listen(bookListProvider, (previous, next) {
+      final groups = next.asData?.value;
+      if (groups == null || !mounted) return;
+      final liveIds = groups.expand((group) => group).map((book) => book.id).toSet();
+      final before = books.length;
+      books = books.where((book) => liveIds.contains(book.id)).toList();
+      selectedIds.removeWhere((id) => !liveIds.contains(id));
+      if (books.length != before) {
+        _applySort();
+        setState(() {});
+      }
+    });
   }
 
   @override
@@ -368,6 +382,15 @@ class _BookOpenedFolderState extends ConsumerState<BookOpenedFolder> {
                         .where((book) => selectedIds.contains(book.id))
                         .toList(),
                     onCompleted: () => Navigator.pop(context),
+                    onDeleted: () {
+                      final removed = selectedIds.toSet();
+                      setState(() {
+                        books.removeWhere((book) => removed.contains(book.id));
+                        selectedIds.clear();
+                        selectionMode = false;
+                        _applySort();
+                      });
+                    },
                   ),
                 ] else ...[
                   if (books.isNotEmpty)

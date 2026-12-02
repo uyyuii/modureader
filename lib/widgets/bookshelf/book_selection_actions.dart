@@ -8,10 +8,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Share the same confirmed batch operations inside and outside folders.
 class BookSelectionActions extends ConsumerWidget {
-  const BookSelectionActions(
-      {super.key, required this.books, required this.onCompleted});
+  const BookSelectionActions({
+    super.key,
+    required this.books,
+    required this.onCompleted,
+    this.onDeleted,
+  });
   final List<Book> books;
   final VoidCallback onCompleted;
+
+  /// Folder views use this to stay open after a deletion; other shelves keep
+  /// the previous behavior of closing the multi-select action sheet.
+  final VoidCallback? onDeleted;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -56,7 +64,13 @@ class BookSelectionActions extends ConsumerWidget {
             : () async {
                 final deleted = await confirmAndDeleteBooksFromBookshelf(
                     context, ref, books);
-                if (deleted && context.mounted) onCompleted();
+                if (deleted && context.mounted) {
+                  if (onDeleted != null) {
+                    onDeleted!();
+                  } else {
+                    onCompleted();
+                  }
+                }
               },
         icon: const Icon(Icons.delete_outline),
         label: Text(ModuStrings.text(context, '删除', 'Delete')),

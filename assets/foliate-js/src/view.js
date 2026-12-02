@@ -301,7 +301,7 @@ export class View extends HTMLElement {
 
   #onLoad({ doc, index }) {
     // set language and dir if not already set
-    doc.documentElement.lang ||= this.language.canonical ?? ''
+    doc.documentElement.lang ||= doc.documentElement.getAttributeNS('http://www.w3.org/XML/1998/namespace', 'lang') || this.language.canonical || ''
     if (!this.language.isCJK)
       doc.documentElement.dir ||= this.language.direction ?? ''
 
@@ -924,8 +924,8 @@ export class View extends HTMLElement {
   }
   
   // Translation control methods
-  setTranslationMode(mode, sessionId) {
-    return this.#translator.setTranslationMode(mode, sessionId)
+  setTranslationMode(mode, sessionId, targetLanguage) {
+    return this.#translator.setTranslationMode(mode, sessionId, targetLanguage)
   }
   setTranslationTextStyle(style) {
     this.#translator.setTextStyle(style)
