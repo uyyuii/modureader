@@ -114,6 +114,19 @@ class _BookOpenedFolderState extends ConsumerState<BookOpenedFolder> {
     ).single;
   }
 
+  /// After a batch delete or move, drop the affected books from this folder's
+  /// local list, leave multi-select, and stay in the folder instead of popping
+  /// back to the big shelf.
+  void _removeSelectedAndStay() {
+    final removed = selectedIds.toSet();
+    setState(() {
+      books.removeWhere((book) => removed.contains(book.id));
+      selectedIds.clear();
+      selectionMode = false;
+      _applySort();
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -382,15 +395,8 @@ class _BookOpenedFolderState extends ConsumerState<BookOpenedFolder> {
                         .where((book) => selectedIds.contains(book.id))
                         .toList(),
                     onCompleted: () => Navigator.pop(context),
-                    onDeleted: () {
-                      final removed = selectedIds.toSet();
-                      setState(() {
-                        books.removeWhere((book) => removed.contains(book.id));
-                        selectedIds.clear();
-                        selectionMode = false;
-                        _applySort();
-                      });
-                    },
+                    onDeleted: _removeSelectedAndStay,
+                    onMoved: _removeSelectedAndStay,
                   ),
                 ] else ...[
                   if (books.isNotEmpty)

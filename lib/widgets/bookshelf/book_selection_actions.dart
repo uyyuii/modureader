@@ -13,6 +13,7 @@ class BookSelectionActions extends ConsumerWidget {
     required this.books,
     required this.onCompleted,
     this.onDeleted,
+    this.onMoved,
   });
   final List<Book> books;
   final VoidCallback onCompleted;
@@ -20,6 +21,10 @@ class BookSelectionActions extends ConsumerWidget {
   /// Folder views use this to stay open after a deletion; other shelves keep
   /// the previous behavior of closing the multi-select action sheet.
   final VoidCallback? onDeleted;
+
+  /// Folder views use this to stay open after moving books into another
+  /// folder, so the user keeps browsing the folder they were in.
+  final VoidCallback? onMoved;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -33,7 +38,13 @@ class BookSelectionActions extends ConsumerWidget {
           createNew: createNew,
         ),
       );
-      if (moved == true && context.mounted) onCompleted();
+      if (moved == true && context.mounted) {
+        if (onMoved != null) {
+          onMoved!();
+        } else {
+          onCompleted();
+        }
+      }
     }
 
     return Wrap(spacing: 8, runSpacing: 4, children: [

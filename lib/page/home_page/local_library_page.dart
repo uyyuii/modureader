@@ -378,6 +378,48 @@ class _LocalLibraryPageState extends ConsumerState<LocalLibraryPage>
     });
   }
 
+  bool _isImported(String path) =>
+      _importedPaths.contains(File(path).absolute.path);
+
+  List<_FsEntry> get _unimportedHere =>
+      _books.where((entry) => !_isImported(entry.path)).toList(growable: false);
+
+  bool get _allUnimportedSelected {
+    final unimported = _unimportedHere;
+    return unimported.isNotEmpty &&
+        unimported.every((entry) => _selected.contains(entry.path));
+  }
+
+  /// Select only the books in the current directory that are not on the shelf
+  /// yet, so a single tap on "Add to bookshelf" imports them all at once.
+  /// Tapping again clears those auto-selected books.
+  void _toggleUnimportedHere() {
+    if (_adding) return;
+    final unimported = _unimportedHere;
+    if (unimported.isEmpty) {
+      _toast(_t('本目录没有未导入的书', 'No unimported books in this folder'));
+      return;
+    }
+    final shouldSelect = !_allUnimportedSelected;
+    setState(() {
+      if (!shouldSelect) {
+        _selected.removeWhere(
+            (path) => unimported.any((entry) => entry.path == path));
+        _selectionMode = _selected.isNotEmpty;
+        return;
+      }
+      // Keep any books the user already selected manually, but drop already
+      // imported ones so the batch never reports misleading "skipped" rows.
+      _selected.removeWhere((path) => _isImported(path));
+      _selected.addAll(unimported.map((entry) => entry.path));
+      _selectionMode = true;
+    });
+    if (shouldSelect) {
+      _toast(_t('已选中 ${unimported.length} 本未导入的书',
+          'Selected ${unimported.length} unimported books'));
+    }
+  }
+
   void _clearSelection() {
     setState(() {
       _selected.clear();
@@ -715,7 +757,7 @@ class _LocalLibraryPageState extends ConsumerState<LocalLibraryPage>
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 2),
             child: Text(
               _t(
                 '点文件夹进入浏览；轻点或长按书籍选取，长按文件夹可整夹选取。添加后不会退出，可继续添加下一个文件夹。顶栏的同步按钮可一键把各文件夹新增的书放进对应的书架文件夹。所有书籍直接读取原文件。',
@@ -725,6 +767,32 @@ class _LocalLibraryPageState extends ConsumerState<LocalLibraryPage>
                   ?.copyWith(color: Theme.of(context).hintColor),
             ),
           ),
+          if (!_loading && _books.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 2, 10, 4),
+              child: Row(
+                children: <Widget>[
+                  Checkbox(
+                    value: _allUnimportedSelected,
+                    onChanged: _adding ? null : (_) => _toggleUnimportedHere(),
+                  ),
+                  Expanded(
+                    child: Text(
+                      _t('勾选本目录所有未导入的书（${_unimportedHere.length} 本）',
+                          'Select all unimported books here '
+                          '(${_unimportedHere.length})'),
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _adding ? null : _toggleUnimportedHere,
+                    child: Text(_allUnimportedSelected
+                        ? _t('取消', 'Clear')
+                        : _t('选中', 'Select')),
+                  ),
+                ],
+              ),
+            ),
         ],
       ),
     );
@@ -838,6 +906,10 @@ class _LocalLibraryPageState extends ConsumerState<LocalLibraryPage>
                   TextButton(
                     onPressed: _adding ? null : _selectAllHere,
                     child: Text(_t('全选本目录', 'Select all here')),
+                  ),
+                  TextButton(
+                    onPressed: _adding ? null : _toggleUnimportedHere,
+                    child: Text(_t('仅选未导入', 'Unimported only')),
                   ),
                   TextButton(
                     onPressed: _adding ? null : _clearSelection,

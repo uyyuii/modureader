@@ -124,6 +124,13 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
       // Progress and reading-time rows change while the reader was open.
       await ref.read(bookListProvider.notifier).refresh();
       await ref.read(lastReadBookProvider.notifier).refresh();
+      // Folder order is only a side effect of the book sort, so a short
+      // reading session (or a non-"last read" sort) can leave this book's
+      // folder in place. Move it to the front explicitly after the refresh,
+      // so using the continue-reading arrow always brings its folder first.
+      if (ref.read(bookListProvider).hasValue) {
+        ref.read(bookListProvider.notifier).moveBookToTop(book.id);
+      }
     } finally {
       _openingLastRead = false;
     }
