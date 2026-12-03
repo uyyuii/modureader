@@ -35,14 +35,17 @@ class BookDao extends BaseDao {
     }
     return transaction((txn) async {
       // Per-ID checks avoid SQLite parameter limits on large selections.
+      final sourceGroups = <int>{};
       for (final id in ids) {
         final rows = await txn.query(
           table,
-          columns: ['id'],
+          columns: ['id', 'group_id'],
           where: 'id = ? AND is_deleted = 0',
           whereArgs: [id],
         );
         if (rows.isEmpty) throw StateError('Selected book no longer exists');
+        final previous = rows.first['group_id'] as int?;
+        if (previous != null && previous > 0) sourceGroups.add(previous);
       }
       final now = DateTime.now().toIso8601String();
       final int target;
@@ -72,6 +75,36 @@ class BookDao extends BaseDao {
           {'group_id': target, 'update_time': now},
           where: 'id = ? AND (group_id IS NULL OR group_id != ?)',
           whereArgs: [id, target],
+        );
+      }
+      // A folder with no books left is no longer a useful destination. Soft
+      // delete it inside the same transaction so the row-sync engine can
+      // propagate the removal instead of leaving an empty tombstone-less gap.
+      // Folders that still hold child folders are kept: they remain containers
+      // even when they hold no books directly.
+      for (final source in sourceGroups) {
+        if (source == target) continue;
+        final remainingBooks = await txn.query(
+          table,
+          columns: ['id'],
+          where: 'group_id = ? AND is_deleted = 0',
+          whereArgs: [source],
+          limit: 1,
+        );
+        if (remainingBooks.isNotEmpty) continue;
+        final children = await txn.query(
+          'tb_groups',
+          columns: ['id'],
+          where: 'parent_id = ? AND is_deleted = 0 AND id != ?',
+          whereArgs: [source, source],
+          limit: 1,
+        );
+        if (children.isNotEmpty) continue;
+        await txn.update(
+          'tb_groups',
+          {'is_deleted': 1, 'update_time': now},
+          where: 'id = ? AND is_deleted = 0',
+          whereArgs: [source],
         );
       }
       return target;

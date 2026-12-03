@@ -127,6 +127,13 @@ class _BookOpenedFolderState extends ConsumerState<BookOpenedFolder> {
     });
   }
 
+  /// Moving every book out empties the folder and deletes it, so there is
+  /// nothing left to browse. Partial moves still keep the folder open.
+  void _removeSelectedAndPopIfFolderEmpty() {
+    _removeSelectedAndStay();
+    if (books.isEmpty && mounted) Navigator.of(context).pop();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -396,7 +403,7 @@ class _BookOpenedFolderState extends ConsumerState<BookOpenedFolder> {
                         .toList(),
                     onCompleted: () => Navigator.pop(context),
                     onDeleted: _removeSelectedAndStay,
-                    onMoved: _removeSelectedAndStay,
+                    onMoved: _removeSelectedAndPopIfFolderEmpty,
                   ),
                 ] else ...[
                   if (books.isNotEmpty)
