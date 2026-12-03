@@ -484,11 +484,99 @@ class WebdavClient extends SyncClientBase {
     String localPath, {
     void Function(int received, int total)? onProgress,
   }) async {
-    await _client.read2File(
-      _safeEncodePath(remotePath),
-      localPath,
-      onProgress: onProgress,
-    );
+    try {
+      await _client.read2File(
+        _safeEncodePath(remotePath),
+        localPath,
+        onProgress: onProgress,
+      );
+    } on DioException catch (error) {
+      final status = error.response?.statusCode;
+      final location = error.response?.headers.value('location');
+      if (status == null ||
+          status < 300 ||
+          status >= 400 ||
+          location == null ||
+          location.isEmpty) {
+        rethrow;
+      }
+      // Providers such as 123pan redirect file GETs to a CDN. The dependency
+      // would follow it with Basic credentials attached, so do it ourselves:
+      // credentials stay on the configured origin, CDN hops are anonymous.
+      await _downloadFollowingRedirect(
+        source: error.response!.requestOptions.uri,
+        location: location,
+        localPath: localPath,
+        onProgress: onProgress,
+      );
+    }
+  }
+
+  /// Follow a file-download redirect without leaking credentials off-origin.
+  Future<void> _downloadFollowingRedirect({
+    required Uri source,
+    required String location,
+    required String localPath,
+    void Function(int received, int total)? onProgress,
+  }) async {
+    const maxRedirects = 3;
+    final visited = <String>{};
+    var target = source.resolve(location);
+    final dio = Dio(BaseOptions(
+      followRedirects: false,
+      validateStatus: (status) =>
+          status != null && status >= 200 && status < 400,
+      connectTimeout: const Duration(seconds: 15),
+      receiveTimeout: const Duration(seconds: 90),
+    ));
+    try {
+      for (var hop = 0; hop <= maxRedirects; hop++) {
+        if (!['http', 'https'].contains(target.scheme) ||
+            target.userInfo.isNotEmpty ||
+            visited.contains(target.toString())) {
+          throw const FormatException(
+              'WebDAV 下载重定向目标不安全，已停止同步');
+        }
+        visited.add(target.toString());
+
+        final headers = <String, dynamic>{'cache-control': 'no-cache'};
+        if (target.origin == source.origin) {
+          final authorization = _client.auth.authorize('GET', target.path);
+          if (authorization != null) headers['authorization'] = authorization;
+        }
+
+        final response = await dio.download<String>(
+          target.toString(),
+          localPath,
+          options: Options(headers: headers),
+          onReceiveProgress: onProgress,
+        );
+        final status = response.statusCode;
+        if (status != null && status >= 300 && status < 400) {
+          final next = response.headers.value('location');
+          if (next == null || next.isEmpty) {
+            throw DioException(
+                requestOptions: response.requestOptions,
+                response: response,
+                type: DioExceptionType.badResponse);
+          }
+          target = target.resolve(next);
+          continue;
+        }
+        if (status != 200) {
+          throw DioException(
+              requestOptions: response.requestOptions,
+              response: response,
+              type: DioExceptionType.badResponse);
+        }
+        AnxLog.info('WebDAV download redirect followed safely '
+            '(hops=$hop, crossOrigin=${target.origin != source.origin})');
+        return;
+      }
+      throw const FormatException('WebDAV 下载重定向次数过多，已停止同步');
+    } finally {
+      dio.close();
+    }
   }
 
   @override

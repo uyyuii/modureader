@@ -157,7 +157,10 @@ String syncFailureMessage(Object error, {required bool chinese}) {
         'Local file access failed. Check free space and file permissions.');
   } else if (error is FormatException) {
     final message = error.message;
-    if (message.contains('WebDAV 重定向')) {
+    if (message.contains('下载重定向')) {
+      reason = text('文件下载被重定向到不可信地址，已停止同步；请检查 WebDAV 服务配置，不要删除云端数据。',
+          'The file download was redirected to an untrusted address. Sync stopped; check the WebDAV configuration and do not delete remote data.');
+    } else if (message.contains('WebDAV 重定向')) {
       reason = text('WebDAV 重定向后的目录不可用，已停止同步；请检查服务地址，不要删除云端数据。',
           'The redirected WebDAV directory is unavailable. Sync stopped; check the server address and do not delete remote data.');
     } else if (message.contains('阅读位置')) {
