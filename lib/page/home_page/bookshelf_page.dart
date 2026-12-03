@@ -31,7 +31,6 @@ import 'package:anx_reader/widgets/bookshelf/book_folder.dart';
 import 'package:anx_reader/widgets/bookshelf/book_selection_actions.dart';
 import 'package:anx_reader/widgets/bookshelf/stop_vectorization_button.dart';
 import 'package:anx_reader/widgets/bookshelf/sync_button.dart';
-import 'package:anx_reader/widgets/bookshelf/sync_status_bottom_sheet.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:anx_reader/widgets/common/tag_chip.dart';
 import 'package:anx_reader/widgets/common/anx_segmented_button.dart';
@@ -594,40 +593,52 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
           ? Text(ModuStrings.format(
               context, '已选 {count} 本', '{count} books selected',
               values: {'count': selectedBooks.length}))
-          : Container(
-              height: 34,
-              constraints: const BoxConstraints(maxWidth: 400),
-              child: FilledContainer(
-                color: Theme.of(context).colorScheme.surface.withAlpha(80),
-                child: InkWell(
-                  onTap: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => const SearchPage(),
-                      ),
-                    );
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.search, color: Colors.grey),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            L10n.of(context).searchBooksOrNotes,
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodyMedium
-                                ?.copyWith(color: Theme.of(context).hintColor),
-                            overflow: TextOverflow.ellipsis,
+          : LayoutBuilder(
+              builder: (context, constraints) {
+                // On narrow phones the action row can leave very little room
+                // for the title. Collapse the search field to a compact
+                // icon-only chip instead of a squashed ellipsis.
+                final compact = constraints.maxWidth < 190;
+                return Container(
+                  height: 34,
+                  constraints: const BoxConstraints(maxWidth: 400),
+                  child: FilledContainer(
+                    color: Theme.of(context).colorScheme.surface.withAlpha(80),
+                    child: InkWell(
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const SearchPage(),
                           ),
+                        );
+                      },
+                      child: Padding(
+                        padding:
+                            EdgeInsets.symmetric(horizontal: compact ? 10 : 12),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.search,
+                                size: 20, color: Colors.grey),
+                            if (!compact) const SizedBox(width: 8),
+                            if (!compact)
+                              Expanded(
+                                child: Text(
+                                  L10n.of(context).searchBooksOrNotes,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodyMedium
+                                      ?.copyWith(
+                                          color: Theme.of(context).hintColor),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
-                ),
-              ),
+                );
+              },
             ),
       actions: _selectionMode
           ? [
@@ -669,12 +680,6 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
                   },
                   child: Text(ModuStrings.text(context, '选择', 'Select')),
                 ),
-              IconButton(
-                key: const ValueKey('bookshelf-sync-status'),
-                tooltip: ModuStrings.text(context, '同步状态', 'Sync status'),
-                icon: const Icon(Icons.info_outline),
-                onPressed: () => showSyncStatusBottomSheet(context),
-              ),
               const SyncButton(),
               IconButton(
                 key: const ValueKey('bookshelf-view-toggle'),
