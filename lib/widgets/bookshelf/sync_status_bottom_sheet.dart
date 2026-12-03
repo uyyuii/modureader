@@ -5,7 +5,9 @@ import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/enums/book_sync_status.dart';
 import 'package:anx_reader/enums/sync_direction.dart';
 import 'package:anx_reader/enums/sync_trigger.dart';
+import 'package:anx_reader/enums/sync_stage.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
+import 'package:anx_reader/l10n/modu_strings.dart';
 import 'package:anx_reader/main.dart';
 import 'package:anx_reader/models/sync_state_model.dart';
 import 'package:anx_reader/providers/sync.dart';
@@ -72,7 +74,7 @@ class SyncStatusBottomSheet extends ConsumerWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _buildSyncingIndicator(syncState, theme, l10n),
+            _buildSyncingIndicator(context, syncState, theme, l10n),
             const SizedBox(height: 10),
             _buildUpdateTimeInfo(localUpdateTime, lastUploadTime, theme, l10n),
             const SizedBox(height: 30),
@@ -104,7 +106,20 @@ class SyncStatusBottomSheet extends ConsumerWidget {
     );
   }
 
+  String _stageLabel(BuildContext context, SyncStage stage) {
+    String text(String zh, String en) => ModuStrings.text(context, zh, en);
+    return switch (stage) {
+      SyncStage.connecting => text('连接中…', 'Connecting…'),
+      SyncStage.checkingCloud => text('检查云端…', 'Checking cloud…'),
+      SyncStage.merging => text('合并记录…', 'Merging records…'),
+      SyncStage.transferring => text('传输文件…', 'Transferring files…'),
+      SyncStage.finishing => text('收尾中…', 'Finishing…'),
+      SyncStage.idle => text('准备中…', 'Preparing…'),
+    };
+  }
+
   Widget _buildSyncingIndicator(
+    BuildContext context,
     SyncStateModel syncState,
     ThemeData theme,
     L10n l10n,
@@ -121,7 +136,7 @@ class SyncStatusBottomSheet extends ConsumerWidget {
       }
     }
 
-    if (!syncState.isSyncing) {
+    if (!syncState.isSyncing && syncState.stage == SyncStage.idle) {
       return Text(
         l10n.bookSyncStatusNotSyncing,
         style: theme.textTheme.titleMedium?.copyWith(
@@ -130,22 +145,31 @@ class SyncStatusBottomSheet extends ConsumerWidget {
       );
     }
 
-    final syncDirection = syncState.direction == SyncDirection.upload
-        ? l10n.bookSyncStatusUploadingTitle
-        : l10n.bookSyncStatusDownloadingTitle;
+    final syncDirection = switch (syncState.direction) {
+      SyncDirection.upload => l10n.bookSyncStatusUploadingTitle,
+      SyncDirection.download => l10n.bookSyncStatusDownloadingTitle,
+      _ => ModuStrings.text(context, '双向同步', 'Two-way sync'),
+    };
+    final stageLabel = _stageLabel(context, syncState.stage);
+    final hasByteProgress = syncState.total > 0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(syncDirection, style: theme.textTheme.titleMedium),
-        Text(syncState.fileName, style: theme.textTheme.bodyMedium),
+        Text(stageLabel, style: theme.textTheme.bodyMedium),
+        if (syncState.fileName.isNotEmpty)
+          Text(syncState.fileName, style: theme.textTheme.bodySmall),
         const SizedBox(height: 10),
         EinkStaticIndicator(
             child: LinearProgressIndicator(
-          value: syncState.total > 0 ? syncState.count / syncState.total : 0,
+          value: hasByteProgress
+              ? (syncState.count / syncState.total).clamp(0.0, 1.0)
+              : null,
         )),
         const SizedBox(height: 5),
-        Text(
-            '${byteToHuman(syncState.count)} / ${byteToHuman(syncState.total)}'),
+        Text(hasByteProgress
+            ? '${byteToHuman(syncState.count)} / ${byteToHuman(syncState.total)}'
+            : stageLabel),
         const SizedBox(height: 20),
         const Divider(),
       ],

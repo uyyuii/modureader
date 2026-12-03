@@ -14,6 +14,9 @@ import 'package:anx_reader/service/local_data/backup_safety.dart';
 import 'package:anx_reader/service/knowledge/book_knowledge_index_queue.dart';
 import 'package:anx_reader/service/ai/ai_history.dart';
 import 'package:anx_reader/enums/sync_protocol.dart';
+import 'package:anx_reader/enums/book_sync_badge_display.dart';
+import 'package:anx_reader/enums/sync_direction.dart';
+import 'package:anx_reader/enums/sync_trigger.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/main.dart';
 import 'package:anx_reader/providers/sync.dart';
@@ -44,6 +47,16 @@ import 'package:anx_reader/widgets/settings/settings_section.dart';
 import 'package:anx_reader/widgets/settings/settings_tile.dart';
 
 const String _prefsBackupFileName = 'modu_shared_prefs.json';
+
+String _syncBadgeLabel(BuildContext context, BookSyncBadgeDisplay mode) {
+  String text(String zh, String en) => ModuStrings.text(context, zh, en);
+  return switch (mode) {
+    BookSyncBadgeDisplay.hidden => text('隐藏', 'Hidden'),
+    BookSyncBadgeDisplay.exceptionsOnly =>
+      text('仅异常与传输', 'Exceptions and transfers'),
+    BookSyncBadgeDisplay.all => text('全部显示', 'Show all'),
+  };
+}
 
 class SyncSetting extends ConsumerStatefulWidget {
   const SyncSetting({super.key});
@@ -176,13 +189,38 @@ class _SyncSettingState extends ConsumerState<SyncSetting> {
                   }
                   if (mounted) setState(() {});
                 }),
-            SettingsTile.navigation(
+            SettingsTile(
                 title: Text(L10n.of(context).settingsSyncWebdavSyncNow),
                 leading: const Icon(Icons.sync_alt),
-                // value: Text(Prefs().syncDirection),
                 enabled: Prefs().webdavStatus,
-                onPressed: (context) {
-                  chooseDirection(ref);
+                onPressed: (context) async {
+                  final confirmed = await showDialog<bool>(
+                    context: context,
+                    animationStyle: AppMotion.style,
+                    builder: (dialogContext) => AlertDialog(
+                      title: Text(ModuStrings.text(
+                          context, '开始双向同步', 'Start two-way sync')),
+                      content: Text(ModuStrings.text(
+                          context,
+                          '将与云端合并书架、进度、笔记和封面，是否现在开始？',
+                          'Merge bookshelf, progress, notes and covers with the cloud. Start now?')),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.of(dialogContext).pop(false),
+                          child: Text(
+                              MaterialLocalizations.of(dialogContext).cancelButtonLabel),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.of(dialogContext).pop(true),
+                          child: Text(ModuStrings.text(context, '开始', 'Start')),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (confirmed == true && mounted) {
+                    Sync().syncData(SyncDirection.both, ref,
+                        trigger: SyncTrigger.manual);
+                  }
                 }),
             SettingsTile.switchTile(
                 key: const ValueKey('sync-preview-before-sync'),
@@ -218,6 +256,37 @@ class _SyncSettingState extends ConsumerState<SyncSetting> {
                   setState(() {
                     Prefs().syncBookFiles = value;
                   });
+                }),
+            SettingsTile(
+                title: Text(
+                    ModuStrings.text(context, '书卡同步角标', 'Book sync badge')),
+                leading: const Icon(Icons.cloud_outlined),
+                value: Text(_syncBadgeLabel(context, Prefs().showBookSyncBadge)),
+                onPressed: (context) async {
+                  final selected = await showDialog<BookSyncBadgeDisplay>(
+                    context: context,
+                    animationStyle: AppMotion.style,
+                    builder: (dialogContext) => AlertDialog(
+                      title: Text(ModuStrings.text(
+                          context, '书卡同步角标', 'Book sync badge')),
+                      content: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final mode in BookSyncBadgeDisplay.values)
+                            RadioListTile<BookSyncBadgeDisplay>(
+                              title: Text(_syncBadgeLabel(context, mode)),
+                              value: mode,
+                              groupValue: Prefs().showBookSyncBadge,
+                              onChanged: (value) =>
+                                  Navigator.of(dialogContext).pop(value),
+                            ),
+                        ],
+                      ),
+                    ),
+                  );
+                  if (selected != null && mounted) {
+                    setState(() => Prefs().showBookSyncBadge = selected);
+                  }
                 }),
             SettingsTile.switchTile(
                 title: Text(L10n.of(context).webdavOnlyWifi),

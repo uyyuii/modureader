@@ -15,6 +15,7 @@ import 'package:anx_reader/l10n/app_language.dart';
 import 'package:anx_reader/enums/bgimg_alignment.dart';
 import 'package:anx_reader/enums/bgimg_type.dart';
 import 'package:anx_reader/enums/bookshelf_folder_style.dart';
+import 'package:anx_reader/enums/book_sync_badge_display.dart';
 import 'package:anx_reader/enums/convert_chinese_mode.dart';
 import 'package:anx_reader/enums/excerpt_share_template.dart';
 import 'package:anx_reader/enums/hint_key.dart';
@@ -2325,6 +2326,19 @@ class Prefs extends ChangeNotifier {
 
   set showBookIndexBadge(bool value) {
     prefs.setBool('showBookIndexBadge', value);
+    notifyListeners();
+  }
+
+  BookSyncBadgeDisplay get showBookSyncBadge {
+    final value = prefs.getString('showBookSyncBadge');
+    return BookSyncBadgeDisplay.values.firstWhere(
+      (mode) => mode.name == value,
+      orElse: () => BookSyncBadgeDisplay.exceptionsOnly,
+    );
+  }
+
+  set showBookSyncBadge(BookSyncBadgeDisplay value) {
+    prefs.setString('showBookSyncBadge', value.name);
     notifyListeners();
   }
 

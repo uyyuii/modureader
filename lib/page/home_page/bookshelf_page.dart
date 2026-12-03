@@ -31,6 +31,7 @@ import 'package:anx_reader/widgets/bookshelf/book_folder.dart';
 import 'package:anx_reader/widgets/bookshelf/book_selection_actions.dart';
 import 'package:anx_reader/widgets/bookshelf/stop_vectorization_button.dart';
 import 'package:anx_reader/widgets/bookshelf/sync_button.dart';
+import 'package:anx_reader/widgets/bookshelf/sync_status_bottom_sheet.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:anx_reader/widgets/common/tag_chip.dart';
 import 'package:anx_reader/widgets/common/anx_segmented_button.dart';
@@ -668,6 +669,12 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
                   },
                   child: Text(ModuStrings.text(context, '选择', 'Select')),
                 ),
+              IconButton(
+                key: const ValueKey('bookshelf-sync-status'),
+                tooltip: ModuStrings.text(context, '同步状态', 'Sync status'),
+                icon: const Icon(Icons.info_outline),
+                onPressed: () => showSyncStatusBottomSheet(context),
+              ),
               const SyncButton(),
               IconButton(
                 key: const ValueKey('bookshelf-view-toggle'),

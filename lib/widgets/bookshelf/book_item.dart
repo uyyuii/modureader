@@ -1,6 +1,7 @@
 import 'package:anx_reader/utils/app_motion.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/enums/book_sync_status.dart';
+import 'package:anx_reader/enums/book_sync_badge_display.dart';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/l10n/modu_strings.dart';
 import 'package:anx_reader/providers/sync_status.dart';
@@ -154,13 +155,6 @@ class _BookItemState extends ConsumerState<BookItem> {
                                         .titleMedium),
                               ),
                               if (pinned) const Icon(Icons.push_pin, size: 16),
-                              if (Prefs().webdavStatus)
-                                SizedBox(
-                                  width: 24,
-                                  height: 24,
-                                  child: BookSyncStatusIcon(
-                                      syncStatus: bookSyncStatus),
-                                ),
                             ]),
                             const SizedBox(height: 4),
                             Text(
@@ -267,6 +261,39 @@ class _BookItemState extends ConsumerState<BookItem> {
                                             item: queueItem,
                                           ),
                                         ),
+                                      if (!selectionMode)
+                                        Positioned(
+                                          right: 8,
+                                          top: 8,
+                                          child: ListenableBuilder(
+                                            listenable: Prefs(),
+                                            builder: (context, _) {
+                                              final display =
+                                                  Prefs().showBookSyncBadge;
+                                              if (!_shouldShowSyncBadge(
+                                                  bookSyncStatus, display)) {
+                                                return const SizedBox.shrink();
+                                              }
+                                              return DecoratedBox(
+                                                decoration: BoxDecoration(
+                                                  color: Prefs().eInkMode
+                                                      ? Colors.transparent
+                                                      : Colors.black
+                                                          .withAlpha(130),
+                                                  shape: BoxShape.circle,
+                                                ),
+                                                child: Padding(
+                                                  padding:
+                                                      const EdgeInsets.all(3),
+                                                  child: BookSyncStatusIcon(
+                                                    syncStatus: bookSyncStatus,
+                                                    iconSize: 12,
+                                                  ),
+                                                ),
+                                              );
+                                            },
+                                          ),
+                                        ),
                                       if (selectionMode)
                                         Positioned(
                                           right: 7,
@@ -339,14 +366,6 @@ class _BookItemState extends ConsumerState<BookItem> {
                                   ),
                                 ),
                               ),
-                              if (Prefs().webdavStatus)
-                                SizedBox(
-                                  height: 20,
-                                  width: 20,
-                                  child: BookSyncStatusIcon(
-                                    syncStatus: bookSyncStatus,
-                                  ),
-                                ),
                               if (pinned) const Icon(Icons.push_pin, size: 16),
                             ],
                           ),
@@ -412,6 +431,29 @@ class _BookItemState extends ConsumerState<BookItem> {
       },
     );
   }
+}
+
+bool _shouldShowSyncBadge(
+  BookSyncStatusEnum status,
+  BookSyncBadgeDisplay display,
+) {
+  if (display == BookSyncBadgeDisplay.hidden) return false;
+  if (display == BookSyncBadgeDisplay.all) return true;
+  switch (status) {
+    case BookSyncStatusEnum.remoteOnly:
+    case BookSyncStatusEnum.nonExistent:
+    case BookSyncStatusEnum.downloading:
+    case BookSyncStatusEnum.uploading:
+      return true;
+    // With file sync disabled, "not uploaded" is the expected policy, not an
+    // exception worth showing on every card.
+    case BookSyncStatusEnum.localOnly:
+      return Prefs().syncBookFiles;
+    case BookSyncStatusEnum.both:
+    case BookSyncStatusEnum.checking:
+      return false;
+  }
+  return false;
 }
 
 class KnowledgeStatusBadge extends StatelessWidget {

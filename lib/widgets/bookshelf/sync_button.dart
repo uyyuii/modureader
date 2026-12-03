@@ -1,6 +1,7 @@
 import 'package:anx_reader/enums/sync_direction.dart';
 import 'package:anx_reader/enums/sync_trigger.dart';
 import 'package:anx_reader/providers/sync.dart';
+import 'package:anx_reader/widgets/bookshelf/sync_status_bottom_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -43,7 +44,9 @@ class _SyncButtonState extends ConsumerState<SyncButton>
       _syncAnimationController.stop();
     }
 
-    return IconButton(
+    return GestureDetector(
+      onLongPress: () => showSyncStatusBottomSheet(context),
+      child: IconButton(
       icon: isSyncing && motion
           ? RepaintBoundary(
               child: RotationTransition(
@@ -58,6 +61,7 @@ class _SyncButtonState extends ConsumerState<SyncButton>
               ref.read(syncProvider.notifier).syncData(SyncDirection.both, ref,
                   trigger: SyncTrigger.manual);
             },
+      ),
     );
   }
 }

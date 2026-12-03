@@ -9,6 +9,7 @@ import 'package:anx_reader/models/document_reading_mode.dart';
 import 'package:anx_reader/service/sync/sync_feedback.dart';
 import 'package:anx_reader/enums/sync_direction.dart';
 import 'package:anx_reader/enums/sync_trigger.dart';
+import 'package:anx_reader/enums/sync_stage.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/main.dart';
 import 'package:anx_reader/models/book.dart';
@@ -218,6 +219,7 @@ class Sync extends _$Sync {
       total: 0,
       count: 0,
       fileName: '',
+      stage: SyncStage.idle,
     );
   }
 
@@ -369,10 +371,20 @@ class Sync extends _$Sync {
     }
     // Covers preflight and direction selection as well as byte transfer.
     if (_syncRunning) {
-      if (!automatic) _pendingManualDirection = direction;
+      if (!automatic) {
+        _pendingManualDirection = direction;
+        final context = navigatorKey.currentContext;
+        if (context != null) {
+          AnxToast.show(ModuStrings.text(
+              context,
+              '正在同步，已排队，请稍候。',
+              'Sync in progress, queued. Please wait.'));
+        }
+      }
       return;
     }
     _syncRunning = true;
+    changeState(state.copyWith(stage: SyncStage.connecting));
     final diagnosticTimer = Stopwatch()..start();
     RuntimeDiagnostics.record(RuntimeEvent.syncStart);
     _retryAutomatic?.cancel();
@@ -439,7 +451,7 @@ class Sync extends _$Sync {
       }
     } finally {
       _syncRunning = false;
-      changeState(state.copyWith(isSyncing: false));
+      changeState(state.copyWith(isSyncing: false, stage: SyncStage.idle));
       final pending = _pendingManualDirection;
       final pendingAutomatic = _pendingAutomatic;
       _pendingManualDirection = null;
@@ -521,19 +533,22 @@ class Sync extends _$Sync {
       }
     }
     if (!(shouldStart?.call() ?? true)) return false;
-    changeState(state.copyWith(isSyncing: true));
+    changeState(state.copyWith(isSyncing: true, stage: SyncStage.checkingCloud));
 
     _lastPreview = null;
 
     try {
       final assetListing = SyncAssetListing(client);
+      changeState(state.copyWith(stage: SyncStage.merging));
       final outcome = await syncDatabase(direction,
           assetListing: assetListing, preview: preview);
       final hasPendingChanges =
           outcome == RowSyncOutcome.publishedWithPendingChanges;
       if (hasPendingChanges) await _pendingSync.request();
 
+      changeState(state.copyWith(stage: SyncStage.transferring));
       await syncFiles(assetListing: assetListing);
+      changeState(state.copyWith(stage: SyncStage.finishing));
       await DocumentReflowSync(
         client: client,
         cache: await getAnxCacheDir(),
@@ -593,7 +608,7 @@ class Sync extends _$Sync {
       }
       return !hasPendingChanges;
     } finally {
-      changeState(state.copyWith(isSyncing: false));
+      changeState(state.copyWith(isSyncing: false, stage: SyncStage.idle));
       // _deleteBackUpDb();
     }
   }

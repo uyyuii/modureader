@@ -1,4 +1,5 @@
 import 'package:anx_reader/enums/sync_direction.dart';
+import 'package:anx_reader/enums/sync_stage.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 part 'sync_state_model.freezed.dart';
@@ -12,6 +13,7 @@ abstract class SyncStateModel with _$SyncStateModel {
     required int total,
     required int count,
     required String fileName,
+    @Default(SyncStage.idle) SyncStage stage,
   }) = _SyncState;
 
   factory SyncStateModel.fromJson(Map<String, dynamic> json) =>
