@@ -14,6 +14,16 @@ import 'package:anx_reader/service/sync/webdav_request_policy.dart';
 
 part 'webdav_sync_support.dart';
 
+/// Connection-test diagnostics must never include URLs, paths or credentials.
+/// The HTTP status is the one useful signal the generic error toast needs.
+String _describeTestFailure(Object error) {
+  if (error is DioException) {
+    return 'DioException[${error.type.name}], '
+        'HTTP ${error.response?.statusCode ?? 'unknown'}';
+  }
+  return error.runtimeType.toString();
+}
+
 class WebdavClient extends SyncClientBase {
   late Client _client;
   late Map<String, dynamic> _config;
@@ -188,8 +198,9 @@ class WebdavClient extends SyncClientBase {
         await mkdirAll(testDir);
         AnxLog.info('WebDAV full test: Created remote directory');
       } catch (e) {
-        AnxLog.severe('WebDAV full test: Failed to create directory: $e');
-        throw Exception('Failed to create test directory');
+        AnxLog.severe('WebDAV full test: Failed to create directory: '
+            '${_describeTestFailure(e)}');
+        rethrow;
       }
 
       // 3. Upload test file
@@ -197,8 +208,9 @@ class WebdavClient extends SyncClientBase {
         await uploadFile(localTestFile.path, testFile, replace: true);
         AnxLog.info('WebDAV full test: Uploaded test file');
       } catch (e) {
-        AnxLog.severe('WebDAV full test: Failed to upload file: $e');
-        throw Exception('Failed to upload test file');
+        AnxLog.severe('WebDAV full test: Failed to upload file: '
+            '${_describeTestFailure(e)}');
+        rethrow;
       }
 
       // 4. Download and verify content
@@ -210,17 +222,18 @@ class WebdavClient extends SyncClientBase {
         AnxLog.info('WebDAV full test: Downloaded test file');
 
         if (downloadedContent != testContent) {
-          AnxLog.severe(
-              'WebDAV full test: Content mismatch\nExpected: $testContent\nGot: $downloadedContent');
-          throw Exception('Test file content mismatch, data integrity issue');
+          AnxLog.severe('WebDAV full test: Content mismatch');
+          throw const FormatException(
+              '测试文件内容不一致，数据完整性校验失败');
         }
         AnxLog.info('WebDAV full test: Content verification passed');
       } catch (e) {
-        if (e.toString().contains('content mismatch')) {
+        if (e is FormatException) {
           rethrow;
         }
-        AnxLog.severe('WebDAV full test: Failed to download file: $e');
-        throw Exception('Failed to download test file');
+        AnxLog.severe('WebDAV full test: Failed to download file: '
+            '${_describeTestFailure(e)}');
+        rethrow;
       }
 
       // 5. Delete remote test file

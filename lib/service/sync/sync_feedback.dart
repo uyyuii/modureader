@@ -147,6 +147,11 @@ String syncFailureMessage(Object error, {required bool chinese}) {
   } else if (isTemporarySyncError(error)) {
     reason = text('网络连接失败或超时，请检查网络后重试；本机改动已保留。',
         'Connection failed or timed out. Check your network and retry; local changes are retained.');
+  } else if (error is DioException) {
+    // A bad/empty response can carry no status code; do not fall through to
+    // the generic message, which hides the only actionable hint available.
+    reason = text('服务器返回了无法识别的响应，请检查 WebDAV 服务配置后重试。',
+        'The server returned an unrecognized response. Check the WebDAV configuration and retry.');
   } else if (error is FileSystemException) {
     reason = text('本地文件读写失败，请检查存储空间和文件权限。',
         'Local file access failed. Check free space and file permissions.');
