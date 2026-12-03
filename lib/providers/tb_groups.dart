@@ -13,11 +13,19 @@ class GroupDao extends _$GroupDao {
 
   Future<List<TbGroup>> _getAllGroups() async {
     final db = await DBHelper().database;
-    final List<Map<String, dynamic>> maps = await db.query(
-      'tb_groups',
-      where: 'is_deleted = ?',
-      whereArgs: [0],
-    );
+    // Hide folders that hold neither books nor child folders. Older versions
+    // left empty groups behind after moves; filtering them here keeps stale
+    // entries out of the folder picker without touching historical rows.
+    final maps = List<Map<String, dynamic>>.from(await db.rawQuery('''
+      SELECT g.* FROM tb_groups g
+      WHERE g.is_deleted = 0 AND (
+        g.id = 0 OR
+        EXISTS (SELECT 1 FROM tb_books b
+                WHERE b.group_id = g.id AND b.is_deleted = 0) OR
+        EXISTS (SELECT 1 FROM tb_groups c
+                WHERE c.parent_id = g.id AND c.is_deleted = 0)
+      )
+    '''));
     return List.generate(maps.length, (i) {
       return TbGroup(
         id: maps[i]['id'],
