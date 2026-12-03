@@ -545,7 +545,7 @@ class WebdavClient extends SyncClientBase {
           if (authorization != null) headers['authorization'] = authorization;
         }
 
-        final response = await dio.download<String>(
+        final response = await dio.download(
           target.toString(),
           localPath,
           options: Options(headers: headers),
