@@ -141,20 +141,9 @@ class _BookOpenedFolderState extends ConsumerState<BookOpenedFolder> {
     _applySort();
     currentGroupName = widget.groupName;
     _nameController = TextEditingController(text: currentGroupName);
-    // Deletion refreshes the shelf provider; keep this folder route open and
-    // drop only the books that no longer exist instead of jumping back out.
-    ref.listen(bookListProvider, (previous, next) {
-      final groups = next.asData?.value;
-      if (groups == null || !mounted) return;
-      final liveIds = groups.expand((group) => group).map((book) => book.id).toSet();
-      final before = books.length;
-      books = books.where((book) => liveIds.contains(book.id)).toList();
-      selectedIds.removeWhere((id) => !liveIds.contains(id));
-      if (books.length != before) {
-        _applySort();
-        setState(() {});
-      }
-    });
+    // The shelf-provider listener lives in build() only. Registering a second
+    // one here made every move/delete sort and rebuild the whole folder twice,
+    // which stuttered and heated the phone.
   }
 
   @override
@@ -196,9 +185,17 @@ class _BookOpenedFolderState extends ConsumerState<BookOpenedFolder> {
           .expand((group) => group)
           .where((book) => book.groupId == groupId)
           .toList();
+      // Skip the rebuild entirely when this folder's book ids are unchanged
+      // (e.g. a sync refresh or a move in a different folder). Comparing ids
+      // avoids re-sorting and repainting the grid for unrelated updates.
+      final liveIds = latest.map((book) => book.id).toSet();
+      if (liveIds.length == books.length &&
+          liveIds.every(books.map((book) => book.id).contains)) {
+        return;
+      }
       setState(() {
         books = latest;
-        selectedIds.retainAll(latest.map((book) => book.id));
+        selectedIds.retainAll(liveIds);
         _applySort();
       });
     });

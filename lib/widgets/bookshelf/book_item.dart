@@ -161,7 +161,7 @@ class _BookItemState extends ConsumerState<BookItem> {
                               [
                                 if (displayAuthor.trim().isNotEmpty)
                                   displayAuthor,
-                                '${(book.readingPercentage * 100).toStringAsFixed(0)}%',
+                                '${(book.readingPercentage * 100).toStringAsFixed(1)}%',
                               ].join(' · '),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -382,7 +382,7 @@ class _BookItemState extends ConsumerState<BookItem> {
                                 ),
                               ),
                               Text(
-                                '${(book.readingPercentage * 100).toStringAsFixed(0)}%',
+                                '${(book.readingPercentage * 100).toStringAsFixed(1)}%',
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w300,
                                   fontSize: 9,

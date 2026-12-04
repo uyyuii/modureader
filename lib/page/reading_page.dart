@@ -1098,8 +1098,18 @@ class ReadingPageState extends ConsumerState<ReadingPage>
   /// A single center tap opens the full settings sheet with the live
   /// typography preview already visible. The old toolbar -> quick panel ->
   /// gear path is kept for the top/bottom middle cells and desktop hover.
+  ///
+  /// PDF / scanned-document books have no EPUB typography, so opening the
+  /// style sheet there just shows tabs that do nothing. For those books the
+  /// center tap reveals the normal toolbar instead, where the document-specific
+  /// "Text" and "Page" panels live.
   void openRichSettings() {
     if (!mounted) return;
+    final player = epubPlayerKey.currentState;
+    if (player != null && player.supportsDocumentImages) {
+      showOrHideAppBarAndBottomBar(true);
+      return;
+    }
     showMoreSettings(ReadingSettings.style);
   }
 

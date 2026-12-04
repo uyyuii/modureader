@@ -137,9 +137,9 @@ class _BookFolderState extends ConsumerState<BookFolder> {
             MaterialLocalizations.of(context).modalBarrierDismissLabel,
         barrierColor: DialogTheme.of(context).barrierColor ?? Colors.black54,
         transitionDuration:
-            AppMotion.duration(const Duration(milliseconds: 260)),
-        reverseTransitionDuration:
             AppMotion.duration(const Duration(milliseconds: 200)),
+        reverseTransitionDuration:
+            AppMotion.duration(const Duration(milliseconds: 170)),
         pageBuilder: (context, animation, secondaryAnimation) => themes.wrap(
           FocusScope(
             child: SafeArea(
@@ -151,9 +151,11 @@ class _BookFolderState extends ConsumerState<BookFolder> {
           ),
         ),
         transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          // A combined fade + gentle rise + scale reads as one fluid motion,
-          // instead of the flat 150ms cross-fade. easeOut on the way in and
-          // easeIn on the way out keeps both directions natural.
+          // Fade + a small rise only. A scale on a grid full of covers forces
+          // Flutter to re-rasterize every cover each frame, which is what made
+          // the close/move transition stutter and warm the phone. The
+          // RepaintBoundary lets the whole page ride on one cached layer, so
+          // opacity/position changes are GPU-only with no repaint.
           final curved = CurvedAnimation(
             parent: animation,
             curve: Curves.easeOutCubic,
@@ -163,13 +165,10 @@ class _BookFolderState extends ConsumerState<BookFolder> {
             opacity: curved,
             child: SlideTransition(
               position: Tween<Offset>(
-                begin: const Offset(0, 0.035),
+                begin: const Offset(0, 0.02),
                 end: Offset.zero,
               ).animate(curved),
-              child: ScaleTransition(
-                scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
-                child: child,
-              ),
+              child: RepaintBoundary(child: child),
             ),
           );
         },
