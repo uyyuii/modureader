@@ -132,6 +132,7 @@ class EpubPlayer extends ConsumerStatefulWidget {
 }
 
 class EpubPlayerState extends ConsumerState<EpubPlayer> {
+  Prefs get stylePrefs => Prefs.forReading(cssBookKey);
   String get cssBookKey => customCssBookKey(widget.book);
   late InAppWebViewController webViewController;
   late ContextMenu contextMenu;
@@ -151,8 +152,10 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
   bool _verticalInsetsPending = false;
 
   bool get _verticalPage =>
-      Prefs().writingMode.isVertical ||
-      (Prefs().writingMode == WritingModeEnum.auto && writingMode.isVertical);
+      stylePrefs.writingMode.isVertical ||
+      (stylePrefs.writingMode == WritingModeEnum.auto &&
+          writingMode.isVertical);
+
 
   VerticalPageGeometry get _verticalGeometry {
     final info = Prefs().readingInfo;
@@ -180,22 +183,25 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
             (chapterTotalPages - chapterCurrentPage).clamp(0, 100000000),
         currentPage: bookCurrentPage + 1,
         totalPages: bookTotalPages,
-        color: Color(int.parse('0x${textColor ?? Prefs().readTheme.textColor}'))
-            .withAlpha(180),
-        redFrame: Prefs().verticalRedFrame,
+        color:
+            Color(int.parse('0x${textColor ?? stylePrefs.readTheme.textColor}'))
+                .withAlpha(180),
+        redFrame: stylePrefs.verticalRedFrame,
         headerFont: _infoFont(Prefs().readingInfo.header.font),
         footerFont: _infoFont(Prefs().readingInfo.footer.font),
         headerColor: Prefs().readingInfo.header.textColor(
-            Color(int.parse('0x${textColor ?? Prefs().readTheme.textColor}')),
+            Color(
+                int.parse('0x${textColor ?? stylePrefs.readTheme.textColor}')),
             defaultOpacity: 180 / 255),
         footerColor: Prefs().readingInfo.footer.textColor(
-            Color(int.parse('0x${textColor ?? Prefs().readTheme.textColor}')),
+            Color(
+                int.parse('0x${textColor ?? stylePrefs.readTheme.textColor}')),
             defaultOpacity: 180 / 255),
       );
 
   String _infoFont(String font) {
     if (font.isNotEmpty) return font;
-    final saved = Prefs().prefs.getString('font');
+    final saved = stylePrefs.readerFontJson;
     if (saved == null) return '';
     return FontModel.fromJson(saved, serverPort: 0).litePath;
   }
@@ -228,6 +234,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
   bool _selectionClearLocked = false;
   bool _selectionClearPending = false;
   bool _readerReady = false;
+
   String? _rendererRecoveryCfi;
   bool _readerLoadFailed = false;
   bool _chapterLoading = false;
@@ -277,6 +284,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
   // to know anytime if we are on top of navigation stack
   bool get _isTopOfNavigationStack =>
       ModalRoute.of(context)?.isCurrent ?? false;
+
 
   Future<bool?> requestNativeFocus() async {
     if (!mounted || !_readerReady || !_isTopOfNavigationStack) return false;
@@ -371,7 +379,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
     final disableMotion = Prefs().eInkMotionDisabled;
     if (mounted && _readerReady && _lastEinkMotionDisabled != disableMotion) {
       _lastEinkMotionDisabled = disableMotion;
-      changePageTurnStyle(Prefs().pageTurnStyle);
+      changePageTurnStyle(stylePrefs.pageTurnStyle);
     }
     _einkPageRefresh.configure(
         active: mounted &&
@@ -807,8 +815,9 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
 
   void changeTheme(ReadTheme readTheme) {
     if (!mounted) return;
-    if (Prefs().eInkMode) {
-      readTheme = readingThemeForDisplay(Prefs(), isDarkMode: isDarkMode);
+    if (Prefs().eInkMode ||
+        (stylePrefs.usesBookReadingStyle && Prefs().readingNightMode)) {
+      readTheme = readingThemeForDisplay(stylePrefs, isDarkMode: isDarkMode);
     }
     setState(() {
       textColor = readTheme.textColor;
@@ -825,10 +834,10 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
         readingNightMode: ${!Prefs().eInkMode && Prefs().readingNightMode},
         eInkMode: ${Prefs().eInkMode},
         verticalPageChrome: ${jsonEncode(_webVerticalChrome)},
-        backgroundImage: ${jsonEncode(readingBackgroundForDisplay(Prefs(), isDarkMode: isDarkMode))},
-        bgimgBlur: ${Prefs().bgimg.blur},
-        bgimgOpacity: ${Prefs().bgimg.opacity},
-        bgimgFit: '${Prefs().bgimgFit.code}',
+        backgroundImage: ${jsonEncode(readingBackgroundForDisplay(stylePrefs, isDarkMode: isDarkMode))},
+        bgimgBlur: ${stylePrefs.bgimg.blur},
+        bgimgOpacity: ${stylePrefs.bgimg.opacity},
+        bgimgFit: '${stylePrefs.bgimgFit.code}',
       })
       ''');
   }
@@ -852,8 +861,8 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
       _appliedFilterSignature = signature;
       if (!mounted) return;
       final bgimgUrl =
-          readingBackgroundForDisplay(Prefs(), isDarkMode: isDarkMode);
-      BookStyle style = bookStyle ?? Prefs().bookStyle;
+          readingBackgroundForDisplay(stylePrefs, isDarkMode: isDarkMode);
+      BookStyle style = bookStyle ?? stylePrefs.bookStyle;
       webViewController.evaluateJavascript(source: '''
       changeStyle({
         fontSize: ${style.fontSize},
@@ -870,9 +879,9 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
         longPressSelectParagraph: ${Prefs().longPressSelectParagraph},
         selectionLocale: ${jsonEncode(Prefs().effectiveLocale.toLanguageTag())},
         selectionSafeInsets: ${jsonEncode(_selectionSafeInsets)},
-        scrollPagePercent: ${Prefs().scrollPagePercent},
-        scrollAutoAlign: ${Prefs().scrollAutoAlign},
-        continuousScroll: ${Prefs().continuousScroll},
+        scrollPagePercent: ${stylePrefs.scrollPagePercent},
+        scrollAutoAlign: ${stylePrefs.scrollAutoAlign},
+        continuousScroll: ${stylePrefs.continuousScroll},
         spacing: ${style.lineHeight},
         fontWeight: ${style.fontWeight},
         simulateBold: ${style.simulateBold},
@@ -885,25 +894,27 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
         textIndent: ${style.indent},
         maxColumnCount: ${style.maxColumnCount},
         columnThreshold: ${style.columnThreshold},
-        writingMode: '${Prefs().writingMode.code}',
+        writingMode: '${stylePrefs.writingMode.code}',
         verticalPageInsets: ${jsonEncode(_verticalGeometry.toJson())},
         verticalPageChrome: ${jsonEncode(_webVerticalChrome)},
-        verticalRedFrame: ${Prefs().verticalRedFrame},
-        textAlign: '${Prefs().textAlignment.code}',
+        verticalRedFrame: ${stylePrefs.verticalRedFrame},
+        textAlign: '${stylePrefs.textAlignment.code}',
         backgroundImage: ${jsonEncode(bgimgUrl)},
-        bgimgBlur: ${Prefs().bgimg.blur},
-        bgimgOpacity: ${Prefs().bgimg.opacity},
-        bgimgFit: '${Prefs().bgimgFit.code}',
+        bgimgBlur: ${stylePrefs.bgimg.blur},
+        bgimgOpacity: ${stylePrefs.bgimg.opacity},
+        bgimgFit: '${stylePrefs.bgimgFit.code}',
         customTextFilters: ${jsonEncode(Prefs().textFiltersForBook(cssBookKey).map((p) => p.toJson()).toList())},
         customCSS: ${jsonEncode(Prefs().customCssForBook(cssBookKey))},
         customHighlightRules: ${jsonEncode(Prefs().customHighlightRulesForBook(cssBookKey))},
         customCSSEnabled: ${Prefs().customCssSelection(cssBookKey).enabled},
-        useBookStyles: ${Prefs().useBookStyles},
+        useBookStyles: ${stylePrefs.useBookStyles},
         respectDecorations: ${Prefs().respectAuthoredDecorations},
         cssOverrides: ${jsonEncode(style.cssOverrides)},
+
         headingFontSize: ${style.headingFontSize},
         textSpacingTrim: ${style.textSpacingTrim},
-        codeHighlightTheme: '${Prefs().codeHighlightTheme.code}',
+        codeHighlightTheme: '${stylePrefs.codeHighlightTheme.code}',
+
       })
       ''');
     });
@@ -911,16 +922,16 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
 
   void changeBgimgEffect() {
     if (!mounted) return;
-    final bgimg = Prefs().bgimg;
+    final bgimg = stylePrefs.bgimg;
     final bgimgUrl =
-        readingBackgroundForDisplay(Prefs(), isDarkMode: isDarkMode);
+        readingBackgroundForDisplay(stylePrefs, isDarkMode: isDarkMode);
     webViewController.evaluateJavascript(source: '''
       changeStyle({
         backgroundImage: ${jsonEncode(bgimgUrl)},
         bgimgBlur: ${bgimg.blur},
         readingNightMode: ${!Prefs().eInkMode && Prefs().readingNightMode},
         bgimgOpacity: ${bgimg.opacity},
-        bgimgFit: '${Prefs().bgimgFit.code}',
+        bgimgFit: '${stylePrefs.bgimgFit.code}',
       })
     ''');
   }
@@ -956,6 +967,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
     webViewController.evaluateJavascript(source: '''
       changeStyle({
         pageTurnStyle: '${pageTurnStyle.name}',
+
         eInkMode: ${Prefs().eInkMode},
         eInkDisableAnimations: ${Prefs().eInkDisableAnimations},
       })
@@ -1868,7 +1880,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
   }
 
   void getThemeColor() {
-    final theme = readingThemeForDisplay(Prefs(),
+    final theme = readingThemeForDisplay(stylePrefs,
         themes: widget.initialThemes, isDarkMode: isDarkMode);
     backgroundColor = theme.backgroundColor;
     textColor = theme.textColor;
@@ -2583,7 +2595,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
   }
 
   Future<void> _handlePointerEvents(PointerEvent event) async {
-    if (await isFootNoteOpen() || Prefs().pageTurnStyle == PageTurn.scroll) {
+    if (await isFootNoteOpen() || stylePrefs.pageTurnStyle == PageTurn.scroll) {
       return;
     }
     // Disable scroll wheel page turning when keyboard shortcuts are enabled
@@ -2612,7 +2624,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
     super.didChangeDependencies();
     _updateBookBrightness();
     if (_readerReady) {
-      final theme = readingThemeForDisplay(Prefs(),
+      final theme = readingThemeForDisplay(stylePrefs,
           themes: widget.initialThemes, isDarkMode: isDarkMode);
       if (backgroundColor != theme.backgroundColor ||
           textColor != theme.textColor) {

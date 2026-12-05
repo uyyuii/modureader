@@ -25,14 +25,16 @@ String generateUrl(
   Map<String, dynamic>? verticalPageChrome,
   String? cssBookKey,
 }) {
+  final stylePrefs = Prefs.forReading(cssBookKey);
   String indexHtmlPath =
       "http://127.0.0.1:${Server().port}/foliate-js/index.html";
 
-  ReadTheme readTheme = readingThemeForDisplay(Prefs(), isDarkMode: isDarkMode);
-  bookStyle ??= Prefs().bookStyle;
+  ReadTheme readTheme =
+      readingThemeForDisplay(stylePrefs, isDarkMode: isDarkMode);
+  bookStyle ??= stylePrefs.bookStyle;
   textColor ??= readTheme.textColor;
-  fontName ??= Prefs().font.name;
-  fontPath ??= Prefs().font.path;
+  fontName ??= stylePrefs.font.name;
+  fontPath ??= stylePrefs.font.path;
   backgroundColor ??= readTheme.backgroundColor;
   importing ??= false;
 
@@ -41,7 +43,7 @@ String generateUrl(
 
   // Get effective background image URL using the new method
   String bgimgUrl =
-      readingBackgroundForDisplay(Prefs(), isDarkMode: isDarkMode);
+      readingBackgroundForDisplay(stylePrefs, isDarkMode: isDarkMode);
   // const importing = $importing
   // const url = '${replaceSingleQuote(url)}'
   // let initialCfi = '${replaceSingleQuote(cfi)}'
@@ -61,7 +63,7 @@ String generateUrl(
   //     sideMargin: ${bookStyle.sideMargin},
   //     justify: true,
   //     hyphenate: true,
-  //     pageTurnStyle: '${Prefs().pageTurnStyle.name}',
+  //     pageTurnStyle: '${stylePrefs.pageTurnStyle.name}',
   //     maxColumnCount: ${bookStyle.maxColumnCount},
   // }
 
@@ -85,17 +87,17 @@ String generateUrl(
     'longPressSelectParagraph': Prefs().longPressSelectParagraph,
     'selectionLocale': Prefs().effectiveLocale.toLanguageTag(),
     'selectionSafeInsets': selectionSafeInsets,
-    'scrollPagePercent': Prefs().scrollPagePercent,
-    'scrollAutoAlign': Prefs().scrollAutoAlign,
-    'continuousScroll': Prefs().continuousScroll,
+    'scrollPagePercent': stylePrefs.scrollPagePercent,
+    'scrollAutoAlign': stylePrefs.scrollAutoAlign,
+    'continuousScroll': stylePrefs.continuousScroll,
     'eInkMode': Prefs().eInkMode,
     'eInkDisableAnimations': Prefs().eInkDisableAnimations,
     'readingNightMode': !Prefs().eInkMode && Prefs().readingNightMode,
     'fontSize': bookStyle.fontSize,
     'fontName': fontName,
     'fontPath': fontPath,
-    'englishFontName': Prefs().englishFont?.name,
-    'englishFontPath': Prefs().englishFont?.path,
+    'englishFontName': stylePrefs.englishFont?.name,
+    'englishFontPath': stylePrefs.englishFont?.path,
     'fontWeight': bookStyle.fontWeight,
     'simulateBold': bookStyle.simulateBold,
     'letterSpacing': bookStyle.letterSpacing,
@@ -113,19 +115,20 @@ String generateUrl(
     // Alignment "auto" now respects the book's own CSS. The old hardcoded
     // justify flag forced every paragraph to both-end alignment.
     'hyphenate': false,
-    'pageTurnStyle': Prefs().pageTurnStyle.name,
+    'pageTurnStyle': stylePrefs.pageTurnStyle.name,
+    'pageCurl': stylePrefs.pageCurl,
     'maxColumnCount': bookStyle.maxColumnCount,
     'columnThreshold': bookStyle.columnThreshold,
-    'writingMode': Prefs().writingMode.code,
+    'writingMode': stylePrefs.writingMode.code,
     // Only the visible reader supplies chrome; headless import/search does not.
     'verticalPageInsets': verticalPageInsets,
     'verticalPageChrome': verticalPageChrome,
-    'verticalRedFrame': Prefs().verticalRedFrame,
-    'textAlign': Prefs().textAlignment.code,
+    'verticalRedFrame': stylePrefs.verticalRedFrame,
+    'textAlign': stylePrefs.textAlignment.code,
     'backgroundImage': bgimgUrl,
-    'bgimgBlur': Prefs().bgimg.blur,
-    'bgimgOpacity': Prefs().bgimg.opacity,
-    'bgimgFit': Prefs().bgimgFit.code,
+    'bgimgBlur': stylePrefs.bgimg.blur,
+    'bgimgOpacity': stylePrefs.bgimg.opacity,
+    'bgimgFit': stylePrefs.bgimgFit.code,
     'allowScript': Prefs().enableJsForEpub,
     // WKWebView and WPE WebKit need iframe script permission for reader-owned
     // DOM events. EPUB sanitization/CSP remains controlled solely by allowScript.
@@ -136,12 +139,12 @@ String generateUrl(
     'customCSS': Prefs().customCssForBook(cssBookKey),
     'customHighlightRules': Prefs().customHighlightRulesForBook(cssBookKey),
     'customCSSEnabled': Prefs().customCssSelection(cssBookKey).enabled,
-    'useBookStyles': Prefs().useBookStyles,
+    'useBookStyles': stylePrefs.useBookStyles,
     'respectDecorations': Prefs().respectAuthoredDecorations,
     'cssOverrides': bookStyle.cssOverrides,
-    'headingFontSize': bookStyle.headingFontSize,
     'textSpacingTrim': bookStyle.textSpacingTrim,
-    'codeHighlightTheme': Prefs().codeHighlightTheme.code,
+    'headingFontSize': bookStyle.headingFontSize,
+    'codeHighlightTheme': stylePrefs.codeHighlightTheme.code,
   };
 
   Map<String, dynamic> readingRules = {

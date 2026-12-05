@@ -108,6 +108,7 @@ final epubPlayerKey = GlobalKey<EpubPlayerState>();
 
 class ReadingPageState extends ConsumerState<ReadingPage>
     with WidgetsBindingObserver, TickerProviderStateMixin, RouteAware {
+
   final _reflowKey = GlobalKey<DocumentReflowReaderState>();
   final _documentRotation = DocumentReaderRotation();
   Future<void> setDocumentRotation(int angle) => _documentRotation.set(angle);
@@ -1160,11 +1161,13 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     List<ReadTheme> themes = await themeDao.selectThemes();
     if (!mounted || bottomBarOffstage) return;
     _openPanel(StyleWidget(
+      bookKey: epubPlayerKey.currentState?.cssBookKey,
       themes: themes,
       epubPlayerKey: epubPlayerKey,
       setCurrentPage: (Widget page) => _openPanel(page),
       hideAppBarAndBottomBar: showOrHideAppBarAndBottomBar,
     ));
+
   }
 
   Future<void> _documentPanel({required bool textOnly}) async {

@@ -226,7 +226,132 @@ class Prefs extends ChangeNotifier {
     return _instance;
   }
 
-  Prefs._internal() {
+  static const bookReadingStylePrefix = 'bookReadingStyle:';
+  static const _styleKeys = {
+    'readStyle',
+    'font',
+    'englishFont',
+    'useBookStyles',
+    'textAlignment',
+    'writingMode',
+    'verticalRedFrame',
+    'codeHighlightTheme',
+    'pageTurnStyle',
+    'pageCurl',
+    'readTheme',
+    'autoAdjustReadingTheme',
+    'bgimg',
+    'bgimgFit',
+    'continuousScroll',
+    'scrollAutoAlign',
+    'scrollPagePercent',
+  };
+
+  final String? _bookStyleKey;
+  static Prefs? _lastReadingPrefs;
+  String? _cachedStyleJson;
+  Map<String, dynamic>? _cachedStyle;
+
+  /// Only appearance and layout fields are scoped. Other settings still read
+  /// the common store, including accessibility and scheduled night mode.
+  factory Prefs.forReading(String? bookKey) {
+    if (bookKey == null || bookKey.isEmpty) return _instance;
+    final key = bookReadingStylePrefix + bookKey;
+    final previous = _lastReadingPrefs;
+    if (previous != null &&
+        previous._bookStyleKey == key &&
+        identical(previous.prefs, _instance.prefs)) {
+      return previous;
+    }
+    return _lastReadingPrefs = Prefs._reading(key, _instance.prefs);
+  }
+
+  Prefs._reading(this._bookStyleKey, this.prefs);
+
+  Map<String, dynamic>? get _bookStyleProfile {
+    final key = _bookStyleKey;
+    if (key == null) return null;
+    final stored = prefs.get(key);
+    final raw = stored is String ? stored : null;
+    if (raw != _cachedStyleJson) {
+      _cachedStyleJson = raw;
+      _cachedStyle = null;
+      if (raw != null) {
+        try {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map<String, dynamic>) _cachedStyle = decoded;
+        } on FormatException {
+          // A damaged local profile falls back to the shared style.
+        }
+      }
+    }
+    return _cachedStyle;
+  }
+
+  bool get usesBookReadingStyle => _bookStyleProfile?['enabled'] == true;
+
+  Future<void> setUseBookReadingStyle(bool value) async {
+    final key = _bookStyleKey;
+    if (key == null || value == usesBookReadingStyle) return;
+    final profile = _bookStyleProfile ??
+        {
+          for (final field in _styleKeys)
+            if (prefs.containsKey(field)) field: prefs.get(field),
+        };
+    if (!await _saveBookStyleProfile({...profile, 'enabled': value})) {
+      throw StateError('Could not save book reading style');
+    }
+    _instance.notifyListeners();
+  }
+
+  Future<bool> _saveBookStyleProfile(Map<String, dynamic> profile) async {
+    final key = _bookStyleKey!;
+    final previous = prefs.getString(key);
+    final next = jsonEncode(profile);
+    var saved = false;
+    try {
+      saved = await prefs.setString(key, next);
+      return saved;
+    } finally {
+      // SharedPreferences updates its in-memory cache before writing to disk.
+      if (!saved && prefs.getString(key) == next) {
+        if (previous == null) {
+          await prefs.remove(key);
+        } else {
+          await prefs.setString(key, previous);
+        }
+      }
+    }
+  }
+
+  T? _styleValue<T>(String key) {
+    final profile = _bookStyleProfile;
+    final value = profile?['enabled'] == true ? profile![key] : prefs.get(key);
+    return value is T ? value : null;
+  }
+
+  Future<bool> _writeStyleValue(String key, Object? value) {
+    final profile = _bookStyleProfile;
+    if (profile?['enabled'] == true) {
+      return _saveBookStyleProfile({...profile!, key: value});
+    }
+    if (value == null) return prefs.remove(key);
+    if (value is bool) return prefs.setBool(key, value);
+    if (value is int) return prefs.setInt(key, value);
+    return prefs.setString(key, value as String);
+  }
+
+  String? get readerFontJson => _styleValue<String>('font');
+
+  Future<bool> saveImportedReaderFont(FontModel font,
+      {required bool english}) async {
+    final saved =
+        await _writeStyleValue(english ? 'englishFont' : 'font', font.toJson());
+    if (saved) _instance.notifyListeners();
+    return saved;
+  }
+
+  Prefs._internal() : _bookStyleKey = null {
     initPrefs();
   }
 
@@ -297,7 +422,13 @@ class Prefs extends ChangeNotifier {
       prefsBackupVersionKey: prefsBackupSchemaVersion,
     };
     for (final String key in prefs.getKeys()) {
-      if (_prefsExportSkipKeys.contains(key)) continue;
+      if (_prefsExportSkipKeys.contains(key) ||
+          key.startsWith('pluginSecret_') ||
+          key.startsWith(bookReadingStylePrefix) ||
+          key.startsWith('pluginDeviceConfig_')) {
+        continue;
+      }
+
       final Object? value = readingPromptOverride(key, prefs.get(key));
       final Map<String, Object?>? encoded = encodePrefsBackupEntry(value);
       if (encoded != null) {
@@ -319,7 +450,12 @@ class Prefs extends ChangeNotifier {
     }
     for (final MapEntry<String, dynamic> entry in backup.entries) {
       final String key = entry.key;
-      if (key == prefsBackupVersionKey || _prefsImportSkipKeys.contains(key)) {
+      if (key == prefsBackupVersionKey ||
+          _prefsImportSkipKeys.contains(key) ||
+          key.startsWith('pluginSecret_') ||
+          key.startsWith(bookReadingStylePrefix) ||
+          key.startsWith('pluginDeviceConfig_')) {
+
         continue;
       }
       final dynamic entryValue = entry.value;
@@ -627,28 +763,28 @@ class Prefs extends ChangeNotifier {
   }
 
   Future<void> saveBookStyleToPrefs(BookStyle bookStyle) async {
-    await prefs.setString('readStyle', bookStyle.toJson());
-    notifyListeners();
+    await _writeStyleValue('readStyle', bookStyle.toJson());
+    _instance.notifyListeners();
   }
 
   BookStyle get bookStyle {
-    String? bookStyleJson = prefs.getString('readStyle');
+    String? bookStyleJson = _styleValue<String>('readStyle');
     if (bookStyleJson == null) return BookStyle();
     return BookStyle.fromJson(bookStyleJson);
   }
 
   void removeBookStyle() {
-    prefs.remove('readStyle');
-    notifyListeners();
+    _writeStyleValue('readStyle', null);
+    _instance.notifyListeners();
   }
 
   void saveReadThemeToPrefs(ReadTheme readTheme) {
-    prefs.setString('readTheme', readTheme.toJson());
-    notifyListeners();
+    _writeStyleValue('readTheme', readTheme.toJson());
+    _instance.notifyListeners();
   }
 
   ReadTheme get readTheme {
-    String? readThemeJson = prefs.getString('readTheme');
+    String? readThemeJson = _styleValue<String>('readTheme');
     if (readThemeJson == null) {
       return ReadTheme(
           backgroundColor: ReadTheme.defaultBackgroundColor,
@@ -1062,24 +1198,50 @@ class Prefs extends ChangeNotifier {
   }
 
   set pageTurnStyle(PageTurn style) {
-    prefs.setString('pageTurnStyle', style.name);
+    _writeStyleValue('pageTurnStyle', style.name);
+    _instance.notifyListeners();
+  }
+
+  bool get pageCurl => _styleValue<bool>('pageCurl') ?? false;
+  set pageCurl(bool value) {
+    _writeStyleValue('pageCurl', value);
+    _instance.notifyListeners();
+  }
+
+  bool get autoScrollEnabled => prefs.getBool('autoScrollEnabled') ?? false;
+  set autoScrollEnabled(bool value) {
+    prefs.setBool('autoScrollEnabled', value);
     notifyListeners();
   }
+
+  double get autoScrollSpeed {
+    final value = prefs.get('autoScrollSpeed');
+    return value is num && value.isFinite
+        ? (value.toDouble().clamp(.1, 4) * 10).round() / 10
+        : 1;
+  }
+
+  set autoScrollSpeed(double value) {
+    if (!value.isFinite) return;
+    prefs.setDouble('autoScrollSpeed', (value.clamp(.1, 4) * 10).round() / 10);
+    notifyListeners();
+  }
+
 
   bool get tapOnlyPageTurn => prefs.getBool('tapOnlyPageTurn') ?? false;
 
-  bool get continuousScroll => prefs.getBool('continuousScroll') ?? true;
+  bool get continuousScroll => _styleValue<bool>('continuousScroll') ?? true;
 
-  bool get scrollAutoAlign => prefs.getBool('scrollAutoAlign') ?? true;
+  bool get scrollAutoAlign => _styleValue<bool>('scrollAutoAlign') ?? true;
 
   set scrollAutoAlign(bool value) {
-    prefs.setBool('scrollAutoAlign', value);
-    notifyListeners();
+    _writeStyleValue('scrollAutoAlign', value);
+    _instance.notifyListeners();
   }
 
   set continuousScroll(bool value) {
-    prefs.setBool('continuousScroll', value);
-    notifyListeners();
+    _writeStyleValue('continuousScroll', value);
+    _instance.notifyListeners();
   }
 
   bool get longPressSelectParagraph =>
@@ -1091,13 +1253,13 @@ class Prefs extends ChangeNotifier {
   }
 
   int get scrollPagePercent {
-    final value = prefs.get('scrollPagePercent');
+    final value = _styleValue<int>('scrollPagePercent');
     return value is int ? value.clamp(80, 100).toInt() : 80;
   }
 
   set scrollPagePercent(int value) {
-    prefs.setInt('scrollPagePercent', value.clamp(80, 100).toInt());
-    notifyListeners();
+    _writeStyleValue('scrollPagePercent', value.clamp(80, 100).toInt());
+    _instance.notifyListeners();
   }
 
   set tapOnlyPageTurn(bool value) {
@@ -1106,20 +1268,20 @@ class Prefs extends ChangeNotifier {
   }
 
   PageTurn get pageTurnStyle {
-    String? style = prefs.getString('pageTurnStyle');
+    String? style = _styleValue<String>('pageTurnStyle');
     if (style == null) return PageTurn.slide;
     return PageTurn.values.firstWhere((element) => element.name == style);
   }
 
   set font(FontModel font) {
-    prefs.setString('font', font.toJson());
-    notifyListeners();
+    _writeStyleValue('font', font.toJson());
+    _instance.notifyListeners();
   }
 
   FontModel get font {
-    String? fontJson = prefs.getString('font');
-    BuildContext context = navigatorKey.currentContext!;
+    String? fontJson = _styleValue<String>('font');
     if (fontJson == null) {
+      final context = navigatorKey.currentContext!;
       return FontModel(
           label: L10n.of(context).followBook, name: 'book', path: 'book');
     }
@@ -1128,7 +1290,7 @@ class Prefs extends ChangeNotifier {
 
   /// Null keeps the legacy single-font behavior. Font files remain local.
   FontModel? get englishFont {
-    final raw = prefs.getString('englishFont');
+    final raw = _styleValue<String>('englishFont');
     if (raw == null) return null;
     try {
       return FontModel.fromJson(raw);
@@ -1141,11 +1303,11 @@ class Prefs extends ChangeNotifier {
 
   set englishFont(FontModel? value) {
     if (value == null) {
-      prefs.remove('englishFont');
+      _writeStyleValue('englishFont', null);
     } else {
-      prefs.setString('englishFont', value.toJson());
+      _writeStyleValue('englishFont', value.toJson());
     }
-    notifyListeners();
+    _instance.notifyListeners();
   }
 
   set trueDarkMode(bool status) {
@@ -1828,12 +1990,12 @@ class Prefs extends ChangeNotifier {
   }
 
   set autoAdjustReadingTheme(bool status) {
-    prefs.setBool('autoAdjustReadingTheme', status);
-    notifyListeners();
+    _writeStyleValue('autoAdjustReadingTheme', status);
+    _instance.notifyListeners();
   }
 
   bool get autoAdjustReadingTheme {
-    return prefs.getBool('autoAdjustReadingTheme') ?? false;
+    return _styleValue<bool>('autoAdjustReadingTheme') ?? false;
   }
 
   // A non-destructive reading-only override. Keep the saved day colours,
@@ -2379,12 +2541,12 @@ class Prefs extends ChangeNotifier {
   }
 
   set useBookStyles(bool status) {
-    prefs.setBool('useBookStyles', status);
-    notifyListeners();
+    _writeStyleValue('useBookStyles', status);
+    _instance.notifyListeners();
   }
 
   bool get useBookStyles {
-    return prefs.getBool('useBookStyles') ?? false;
+    return _styleValue<bool>('useBookStyles') ?? false;
   }
 
   set bottomNavigatorShowNote(bool status) {
@@ -2808,18 +2970,19 @@ class Prefs extends ChangeNotifier {
   }
 
   WritingModeEnum get writingMode {
-    return WritingModeEnum.fromCode(prefs.getString('writingMode') ?? 'auto');
+    return WritingModeEnum.fromCode(
+        _styleValue<String>('writingMode') ?? 'auto');
   }
 
-  bool get verticalRedFrame => prefs.getBool('verticalRedFrame') ?? false;
+  bool get verticalRedFrame => _styleValue<bool>('verticalRedFrame') ?? false;
   set verticalRedFrame(bool value) {
-    prefs.setBool('verticalRedFrame', value);
-    notifyListeners();
+    _writeStyleValue('verticalRedFrame', value);
+    _instance.notifyListeners();
   }
 
   set writingMode(WritingModeEnum mode) {
-    prefs.setString('writingMode', mode.code);
-    notifyListeners();
+    _writeStyleValue('writingMode', mode.code);
+    _instance.notifyListeners();
   }
 
   TranslationModeEnum get translationMode {
@@ -2833,7 +2996,7 @@ class Prefs extends ChangeNotifier {
   }
 
   BgimgModel get bgimg {
-    String? bgimgJson = prefs.getString('bgimg');
+    String? bgimgJson = _styleValue<String>('bgimg');
     if (bgimgJson == null) {
       return BgimgModel(
           type: BgimgType.none, path: 'none', alignment: BgimgAlignment.center);
@@ -2842,8 +3005,8 @@ class Prefs extends ChangeNotifier {
   }
 
   set bgimg(BgimgModel bgimg) {
-    prefs.setString('bgimg', jsonEncode(bgimg.toJson()));
-    notifyListeners();
+    _writeStyleValue('bgimg', jsonEncode(bgimg.toJson()));
+    _instance.notifyListeners();
   }
 
   bool get enableJsForEpub {
@@ -3145,21 +3308,21 @@ class Prefs extends ChangeNotifier {
 
   TextAlignmentEnum get textAlignment {
     return TextAlignmentEnum.fromCode(
-        prefs.getString('textAlignment') ?? 'auto');
+        _styleValue<String>('textAlignment') ?? 'auto');
   }
 
   set textAlignment(TextAlignmentEnum alignment) {
-    prefs.setString('textAlignment', alignment.code);
-    notifyListeners();
+    _writeStyleValue('textAlignment', alignment.code);
+    _instance.notifyListeners();
   }
 
   BgimgFitEnum get bgimgFit {
-    return BgimgFitEnum.fromCode(prefs.getString('bgimgFit') ?? 'cover');
+    return BgimgFitEnum.fromCode(_styleValue<String>('bgimgFit') ?? 'cover');
   }
 
   set bgimgFit(BgimgFitEnum fit) {
-    prefs.setString('bgimgFit', fit.code);
-    notifyListeners();
+    _writeStyleValue('bgimgFit', fit.code);
+    _instance.notifyListeners();
   }
 
   AiPanelPositionEnum get aiPanelPosition {
@@ -3174,12 +3337,12 @@ class Prefs extends ChangeNotifier {
 
   CodeHighlightThemeEnum get codeHighlightTheme {
     return CodeHighlightThemeEnum.fromCode(
-        prefs.getString('codeHighlightTheme') ?? 'default');
+        _styleValue<String>('codeHighlightTheme') ?? 'default');
   }
 
   set codeHighlightTheme(CodeHighlightThemeEnum theme) {
-    prefs.setString('codeHighlightTheme', theme.code);
-    notifyListeners();
+    _writeStyleValue('codeHighlightTheme', theme.code);
+    _instance.notifyListeners();
   }
 
   // AI chat display mode configuration
