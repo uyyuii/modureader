@@ -611,9 +611,6 @@ class StyleWidgetState extends State<StyleWidget> {
         path: 'follow');
     final choices = [follow, ...fonts().where((font) => font.name != 'book')];
     final selected = _stylePrefs.englishFont;
-    if (selected != null && FontModel.deviceFamily(selected.path) != null) {
-      choices.add(selected);
-    }
     void applyEnglishFont(FontModel? font) {
       _stylePrefs.englishFont = font;
       widget.epubPlayerKey?.currentState?.changeEnglishFont(font);
@@ -669,8 +666,8 @@ class StyleWidgetState extends State<StyleWidget> {
                           builder: (_) => const FontsSettingPage()));
                 } else {
                   final selected = font.name == 'follow' ? null : font;
-                  Prefs().englishFont = selected;
-                  readerKey?.currentState?.changeEnglishFont(selected);
+                  _stylePrefs.englishFont = selected;
+                  widget.epubPlayerKey?.currentState?.changeEnglishFont(selected);
                 }
                 if (mounted) setState(() {});
               },
