@@ -129,6 +129,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     setState(() {
       _reflowFocused = reflow;
       _currentPage = empty;
+      _panelStack.clear();
       bottomBarOffstage = true;
     });
     _updatePageKeys();
@@ -290,7 +291,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
       onOpenReaderPanel: (panel) {
         _activateDocumentPane(true);
         showBottomBar();
-        setState(() => _currentPage = panel);
+        _openPanel(panel);
       },
       brightness: _documentBrightness(),
       onExtract: () => openDocumentExtraction(forceOcr: true),
@@ -378,6 +379,9 @@ class ReadingPageState extends ConsumerState<ReadingPage>
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   late Book _book;
   late Widget _currentPage = empty;
+  // Inline reader panels form a navigation stack: system back should step
+  // through them before it is allowed to pop the reader route itself.
+  final List<Widget> _panelStack = [];
   final Stopwatch _readTimeWatch = Stopwatch();
   DateTime? _sessionStart;
   Timer? _awakeTimer;
@@ -1041,12 +1045,49 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     if (!bottomBarOffstage || !identical(_currentPage, empty)) {
       setState(() {
         _currentPage = empty;
+        _panelStack.clear();
         bottomBarOffstage = true;
       });
     }
     // Closing another panel can need focus restoration even with bars hidden.
     _requestReaderFocus();
     _updatePageKeys();
+  }
+
+  /// Open an inline reader panel. Panels opened from another panel form a
+  /// back stack so a system gesture can walk back one level at a time.
+  void _openPanel(Widget page) {
+    if (!mounted) return;
+    if (!identical(_currentPage, empty) && !identical(_currentPage, page)) {
+      _panelStack.add(_currentPage);
+    }
+    setState(() => _currentPage = page);
+  }
+
+  /// System back inside the reader: close transient UI from the inside out.
+  /// Only the last step (already reading with no chrome) pops the reader and
+  /// returns to the bookshelf.
+  void _handleReaderBack() {
+    if (!mounted) return;
+    if (_aiChat != null) {
+      _closeAiChat();
+      return;
+    }
+    if (_readerDrawerOpen) {
+      _scaffoldKey.currentState?.closeDrawer();
+      return;
+    }
+    if (_panelStack.isNotEmpty) {
+      setState(() => _currentPage = _panelStack.removeLast());
+      _requestReaderFocus();
+      _updatePageKeys();
+      return;
+    }
+    if (!identical(_currentPage, empty) || !bottomBarOffstage) {
+      hideBottomBar();
+      return;
+    }
+    if (Navigator.of(context).canPop()) Navigator.of(context).pop();
   }
 
   void showOrHideAppBarAndBottomBar(bool show) {
@@ -1090,9 +1131,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
   }
 
   void noteHandler() {
-    setState(() {
-      _currentPage = ReadingNotes(book: _book);
-    });
+    _openPanel(ReadingNotes(book: _book));
   }
 
   /// A single center tap opens the full settings sheet with the live
@@ -1120,18 +1159,12 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     }
     List<ReadTheme> themes = await themeDao.selectThemes();
     if (!mounted || bottomBarOffstage) return;
-    setState(() {
-      _currentPage = StyleWidget(
-        themes: themes,
-        epubPlayerKey: epubPlayerKey,
-        setCurrentPage: (Widget page) {
-          setState(() {
-            _currentPage = page;
-          });
-        },
-        hideAppBarAndBottomBar: showOrHideAppBarAndBottomBar,
-      );
-    });
+    _openPanel(StyleWidget(
+      themes: themes,
+      epubPlayerKey: epubPlayerKey,
+      setCurrentPage: (Widget page) => _openPanel(page),
+      hideAppBarAndBottomBar: showOrHideAppBarAndBottomBar,
+    ));
   }
 
   Future<void> _documentPanel({required bool textOnly}) async {
@@ -1142,7 +1175,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     final player = epubPlayerKey.currentState;
     if (!mounted || player == null) return;
     showBottomBar();
-    setState(() => _currentPage = DocumentStyleWidget(
+    _openPanel(DocumentStyleWidget(
           key: ValueKey('document-$textOnly'),
           player: player,
           textOnly: textOnly,
@@ -1157,13 +1190,11 @@ class ReadingPageState extends ConsumerState<ReadingPage>
   Future<void> ttsHandler() async {
     final source = isReflowActive ? reflowReader?.narrationSource : null;
     if (isReflowReading && source == null) return;
-    setState(() {
-      _currentPage = TtsWidget(
-        key: ValueKey(source),
-        epubPlayerKey: epubPlayerKey,
-        pageSource: source,
-      );
-    });
+    _openPanel(TtsWidget(
+      key: ValueKey(source),
+      epubPlayerKey: epubPlayerKey,
+      pageSource: source,
+    ));
     _updatePageKeys();
   }
 
@@ -1231,22 +1262,20 @@ class ReadingPageState extends ConsumerState<ReadingPage>
 
   void translationHandler({bool classical = false}) {
     final reflow = isReflowActive ? reflowReader : null;
-    setState(() {
-      _currentPage = TranslationWidget(
-        key: ValueKey(classical),
-        classical: classical,
-        bookId: _book.id,
-        epubPlayerKey: epubPlayerKey,
-        pageTranslationMode: classical
-            ? reflow?.classicalTranslationMode
-            : reflow?.translationMode,
-        onTranslatePage: reflow == null
-            ? null
-            : (mode, force) => reflow.translateCurrentPage(mode,
-                force: force, classical: classical),
-        onStopPageTranslation: reflow?.stopTranslation,
-      );
-    });
+    _openPanel(TranslationWidget(
+      key: ValueKey(classical),
+      classical: classical,
+      bookId: _book.id,
+      epubPlayerKey: epubPlayerKey,
+      pageTranslationMode: classical
+          ? reflow?.classicalTranslationMode
+          : reflow?.translationMode,
+      onTranslatePage: reflow == null
+          ? null
+          : (mode, force) => reflow.translateCurrentPage(mode,
+              force: force, classical: classical),
+      onStopPageTranslation: reflow?.stopTranslation,
+    ));
   }
 
   Future<void> _copyChapterContent() async {
@@ -1979,18 +2008,16 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                                     context, '书籍亮度', 'Book brightness'),
                                 icon: const Icon(Icons.brightness_6_outlined),
                                 onPressed: () {
-                                  setState(() {
-                                    _currentPage = BrightnessWidget(
-                                      controller: AppBrightness.instance,
-                                      onNightModeChanged: () {
-                                        if (!isReflowReading ||
-                                            isComparingDocument) {
-                                          epubPlayerKey.currentState
-                                              ?.refreshReadingTheme();
-                                        }
-                                      },
-                                    );
-                                  });
+                                  _openPanel(BrightnessWidget(
+                                    controller: AppBrightness.instance,
+                                    onNightModeChanged: () {
+                                      if (!isReflowReading ||
+                                          isComparingDocument) {
+                                        epubPlayerKey.currentState
+                                            ?.refreshReadingTheme();
+                                      }
+                                    },
+                                  ));
                                 },
                               ),
                               if (!documentMenu)
@@ -2308,6 +2335,13 @@ class ReadingPageState extends ConsumerState<ReadingPage>
         ),
       ),
     );
-    return BookImportDropTarget(child: reader);
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        _handleReaderBack();
+      },
+      child: BookImportDropTarget(child: reader),
+    );
   }
 }
