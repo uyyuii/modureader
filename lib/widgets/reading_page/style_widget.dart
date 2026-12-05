@@ -609,7 +609,7 @@ class StyleWidgetState extends State<StyleWidget> {
         label: ModuStrings.text(context, '跟随正文字体', 'Follow body font'),
         name: 'follow',
         path: 'follow');
-    final choices = [follow, ...fonts().where((font) => font.name != 'book')];
+    final choices = [follow, ...fonts()];
     final selected = _stylePrefs.englishFont;
     void applyEnglishFont(FontModel? font) {
       _stylePrefs.englishFont = font;

@@ -235,6 +235,7 @@ class Prefs extends ChangeNotifier {
     'textAlignment',
     'writingMode',
     'verticalRedFrame',
+    'ignoreBlankParagraphs',
     'codeHighlightTheme',
     'pageTurnStyle',
     'pageCurl',
@@ -2977,6 +2978,13 @@ class Prefs extends ChangeNotifier {
   bool get verticalRedFrame => _styleValue<bool>('verticalRedFrame') ?? false;
   set verticalRedFrame(bool value) {
     _writeStyleValue('verticalRedFrame', value);
+    _instance.notifyListeners();
+  }
+
+  bool get ignoreBlankParagraphs =>
+      _styleValue<bool>('ignoreBlankParagraphs') ?? false;
+  set ignoreBlankParagraphs(bool value) {
+    _writeStyleValue('ignoreBlankParagraphs', value);
     _instance.notifyListeners();
   }
 
