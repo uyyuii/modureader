@@ -1623,6 +1623,11 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
           widget.showOrHideAppBarAndBottomBar(true);
         }
         break;
+      case PageTurningType.contents:
+        if (_isTopOfNavigationStack) {
+          unawaited(readingPageKey.currentState?.tocHandler());
+        }
+        break;
       case PageTurningType.none:
         break;
     }
