@@ -9,17 +9,53 @@ import 'ocr_models.dart';
 import 'ocr_processing.dart';
 import 'ocr_model_metadata.dart';
 import 'document_text_geometry.dart';
+import 'package:anx_reader/utils/log/common.dart';
+
+class OcrPageTimeout implements Exception {
+  const OcrPageTimeout(this.limit);
+
+  final Duration limit;
+}
 
 class OcrCancellation {
   bool cancelled = false;
-  void Function()? _notify;
+  void Function()? _notify, _cancelPage;
   void cancel() {
     cancelled = true;
     _notify?.call();
+    _cancelPage?.call();
   }
 
   void check() {
     if (cancelled) throw StateError('OCR cancelled');
+  }
+
+  Future<T> runPage<T>(
+      Duration limit, Future<T> Function(OcrCancellation) process,
+      {void Function()? cancelRender}) async {
+    check();
+    final page = OcrCancellation();
+    final stopped = Completer<T>();
+    _cancelPage = () {
+      page.cancel();
+      if (!stopped.isCompleted) {
+        stopped.completeError(StateError('OCR cancelled'));
+      }
+    };
+    try {
+      return await Future.any(
+              [stopped.future, Future<T>.sync(() => process(page))])
+          .timeout(limit, onTimeout: () {
+        // Let a native inference release its model lease before another can start.
+        page.cancel();
+        cancelRender?.call();
+        AnxLog.warning(
+            'OCR page exceeded ${limit.inSeconds}s; reason=ocr_timeout');
+        throw OcrPageTimeout(limit);
+      });
+    } finally {
+      _cancelPage = null;
+    }
   }
 }
 

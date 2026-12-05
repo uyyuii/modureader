@@ -875,6 +875,29 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
       );
     }
 
+    Widget showLastReadingTime() {
+      return ListenableBuilder(
+        listenable: Prefs(),
+        builder: (context, _) {
+          return ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: SettingHelpTitle(
+              title: ModuStrings.text(
+                  context, '显示最后阅读时间', 'Show last reading time'),
+              description: ModuStrings.text(
+                  context,
+                  '开启后，书籍数据详情页会显示每天最后一次阅读的结束时间。',
+                  'Show the latest session end time for each day on the book detail page.'),
+            ),
+            trailing: Switch(
+              value: Prefs().showLastReadingTime,
+              onChanged: (value) => Prefs().showLastReadingTime = value,
+            ),
+          );
+        },
+      );
+    }
+
     Widget codeHighlightTheme() {
       return StatefulBuilder(
         builder: (context, setState) {
@@ -1023,6 +1046,8 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
           const Divider(height: 20),
           dailyCheckIn(),
           const Divider(height: 20),
+          showLastReadingTime(),
+          const Divider(height: 20),
           ReaderSettingAvailability(
             enabled: !widget.documentMode,
             child: Column(children: [
@@ -1051,6 +1076,8 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
               padding: const EdgeInsets.all(12), child: manageFonts()),
           ReaderMenuGroup(
               padding: const EdgeInsets.all(12), child: dailyCheckIn()),
+          ReaderMenuGroup(
+              padding: const EdgeInsets.all(12), child: showLastReadingTime()),
           ReaderSettingAvailability(
               enabled: !widget.documentMode,
               child: Column(

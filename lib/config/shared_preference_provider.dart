@@ -1388,6 +1388,16 @@ class Prefs extends ChangeNotifier {
     return prefs.getBool('autoTranslateSelection') ?? false;
   }
 
+  /// Keep the existing storage key for backups and saved preferences.
+  set showLastReadingTime(bool status) {
+    prefs.setBool('showReadingIntervals', status);
+    notifyListeners();
+  }
+
+  bool get showLastReadingTime {
+    return prefs.getBool('showReadingIntervals') ?? true;
+  }
+
   set autoMarkSelection(bool status) {
     prefs.setBool('autoMarkSelection', status);
     notifyListeners();
@@ -1797,6 +1807,25 @@ class Prefs extends ChangeNotifier {
   bool get ocrPrecacheEnabled => prefs.getBool('ocrPrecacheEnabled') ?? false;
   int get ocrPrecachePages =>
       (prefs.getInt('ocrPrecachePages') ?? 3).clamp(1, 5);
+
+  static const ocrPageTimeoutOptions = [15, 30, 60, 120];
+  int get ocrPageTimeoutSeconds {
+    final value = prefs.getInt('ocrPageTimeoutSeconds');
+    return ocrPageTimeoutOptions.contains(value) ? value! : 30;
+  }
+
+  Duration get ocrPageTimeout => Duration(seconds: ocrPageTimeoutSeconds);
+
+  Future<void> saveOcrPageTimeout(int seconds) async {
+    if (!ocrPageTimeoutOptions.contains(seconds)) {
+      throw ArgumentError.value(seconds);
+    }
+    if (!await prefs.setInt('ocrPageTimeoutSeconds', seconds)) {
+      throw StateError('Could not save OCR page timeout');
+    }
+    notifyListeners();
+  }
+
   Future<void> saveOcrPrecache({bool? enabled, int? pages}) async {
     if (pages != null && (pages < 1 || pages > 5)) {
       throw ArgumentError.value(pages);

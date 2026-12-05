@@ -826,6 +826,8 @@ class DocumentReflowReaderState extends State<DocumentReflowReader> {
               store: widget.store,
               model: model,
               cancel: cancel,
+              timeout: Prefs().ocrPageTimeout,
+              cancelRender: widget.cancelRender,
               anchor: anchor,
               forceOcr: _forceOcr,
               refresh: refresh,
@@ -894,6 +896,17 @@ class DocumentReflowReaderState extends State<DocumentReflowReader> {
       });
     } on ReflowModelUnavailable {
       if (active()) setState(() => _needsModel = true);
+    } on ReflowNoText {
+      if (active()) {
+        setState(() => _error = t('本页未识别到文字，可以继续翻页。',
+            'No text found. You can turn to the next page.'));
+      }
+    } on OcrPageTimeout catch (error) {
+      if (active()) {
+        final seconds = error.limit.inSeconds;
+        setState(() => _error = t('本页 OCR 超过 $seconds 秒，可以重试或翻页。',
+            'OCR exceeded $seconds s. Retry or turn the page.'));
+      }
     } catch (_) {
       if (active()) {
         setState(() => _error =

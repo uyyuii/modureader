@@ -11,7 +11,7 @@ import 'package:anx_reader/page/settings_page/reader_shortcuts.dart';
 import 'package:anx_reader/utils/ui/status_bar.dart';
 import 'package:anx_reader/widgets/common/anx_segmented_button.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/page_turning/diagram.dart';
-import 'package:anx_reader/widgets/reading_page/more_settings/page_turning/page_turn_dropdown.dart';
+import 'package:anx_reader/widgets/reading_page/more_settings/page_turning/custom_page_turn_grid.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/page_turning/types_and_icons.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/tap_only_page_turn_tile.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/long_press_selection_tile.dart';
@@ -125,9 +125,11 @@ class _OtherSettingsState extends State<OtherSettings> {
         }
 
         void onCustomConfigChanged(int index, PageTurningType type) {
-          List<int> config = Prefs().customPageTurnConfig;
-          config[index] = type.index;
-          Prefs().customPageTurnConfig = config;
+          setState(() {
+            final config = Prefs().customPageTurnConfig;
+            config[index] = type.index;
+            Prefs().customPageTurnConfig = config;
+          });
         }
 
         return ListTile(
@@ -190,44 +192,12 @@ class _OtherSettingsState extends State<OtherSettings> {
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
                 const SizedBox(height: 8),
-                Column(
-                  children: [
-                    for (int row = 0; row < 3; row++)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8.0),
-                        child: Row(
-                          children: [
-                            for (int col = 0; col < 3; col++)
-                              Expanded(
-                                child: Padding(
-                                  padding: EdgeInsets.only(
-                                    right: col < 2 ? 8.0 : 0,
-                                  ),
-                                  child: Builder(
-                                    builder: (context) {
-                                      int index = row * 3 + col;
-                                      List<int> config =
-                                          Prefs().customPageTurnConfig;
-                                      return PageTurnDropdown(
-                                        value: PageTurningType
-                                            .values[config[index]],
-                                        onChanged: (type) {
-                                          if (type != null) {
-                                            setState(() {
-                                              onCustomConfigChanged(
-                                                  index, type);
-                                            });
-                                          }
-                                        },
-                                      );
-                                    },
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
+                CustomPageTurnGrid(
+                  actions: [
+                    for (final index in Prefs().customPageTurnConfig)
+                      PageTurningType.values[index],
                   ],
+                  onChanged: onCustomConfigChanged,
                 ),
               ],
             ],

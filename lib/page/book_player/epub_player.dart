@@ -492,6 +492,8 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
               store: store,
               model: model,
               cancel: cancel,
+              timeout: Prefs().ocrPageTimeout,
+              cancelRender: isImageEpub ? cancelEpubImageRender : cancelPdfRegionRender,
               progress: (done, total) =>
                   _ocrPrecache.reportProgress(done, total),
               extract: extractDocumentText,
@@ -2478,7 +2480,12 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
         bool remove = args[0]['remove'];
         String cfi = detail['cfi'] ?? '';
         double percentage = double.parse(detail['percentage'].toString());
-        String content = detail['content'];
+        String content = detail['content'] as String? ?? '';
+        final page = detail['page'];
+        if (content.isEmpty && page is num) {
+          final number = page.toInt() + 1;
+          content = ModuStrings.text(context, '第 $number 页', 'Page $number');
+        }
 
         if (remove) {
           ref.read(bookmarkProvider(widget.book.id).notifier).removeBookmark(

@@ -16,7 +16,7 @@ keyboardShortcutTurnPage readerShortcuts swapPageTurnArea tapOnlyPageTurn contin
 useBookStyles pageTurnMode customPageTurnConfig readingInfo showTextUnderIconButton
 pageHeaderMargin pageHeaderLeftMargin pageHeaderRightMargin pageHeaderFontSize
 pageFooterMargin pageFooterLeftMargin pageFooterRightMargin pageFooterFontSize
-writingMode verticalRedFrame ignoreBlankParagraphs textAlignment bgimgFit bgimg selectionToolbar readerToolbar''',
+writingMode verticalRedFrame ignoreBlankParagraphs showReadingIntervals textAlignment bgimgFit bgimg selectionToolbar readerToolbar''',
   'css':
       '''customCSSEnabled customCSS customCssProfiles customCssDefaultIndex customCssDefaultIndices''',
   'selection-search': 'selectionSearchSettings selectionSearchZoomPercent',
@@ -31,7 +31,7 @@ codeHighlightTheme enabledAiTools''',
       '''vectorModelEnabled autoVectorizeOnImport vectorModelMode vectorLocalModelId
 vectorModelDownloadSource vectorModelConfig''',
   'ocr':
-      'ocrModelId ocrModelDownloadSource ocrPrecacheEnabled ocrPrecachePages',
+      'ocrModelId ocrModelDownloadSource ocrPrecacheEnabled ocrPrecachePages ocrPageTimeoutSeconds',
   'tts':
       '''ttsVolume ttsPitch ttsRate ttsService onlineTtsService isSystemTts allowMixWithOtherAudio ttsBufferSettings ttsRoleConfig''',
   'translation':
