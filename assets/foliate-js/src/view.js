@@ -925,7 +925,15 @@ export class View extends HTMLElement {
   
   // Translation control methods
   setTranslationMode(mode, sessionId, targetLanguage) {
-    return this.#translator.setTranslationMode(mode, sessionId, targetLanguage)
+    const wasParallel = this.#translator.getTranslationMode() === TranslationMode.PARALLEL
+    const parallel = mode === TranslationMode.PARALLEL && !!this.renderer?.setParallelTranslation
+    if (mode === TranslationMode.PARALLEL && !parallel) mode = TranslationMode.BILINGUAL
+    if (parallel !== wasParallel && this.renderer?.setParallelTranslation) {
+      this.renderer.setParallelTranslation(parallel, () =>
+        this.#translator.setTranslationMode(mode, sessionId, targetLanguage, false))
+    } else {
+      this.#translator.setTranslationMode(mode, sessionId, targetLanguage)
+    }
   }
   setTranslationTextStyle(style) {
     this.#translator.setTextStyle(style)

@@ -47,6 +47,26 @@ const makeRange = (doc, node, start, end = start) => {
   return range
 }
 
+const preserveRange = range => {
+  if (!range?.startContainer) return
+  // Moving nodes into or out of a paragraph's source wrapper moves live ranges.
+  const boundary = (node, offset) => {
+    if (node.__moduTranslationSource === true || node.__moduTranslationOutput === true)
+      return [node.parentNode, 0]
+    if (node.parentNode?.__moduTranslationOutput === true)
+      return [node.parentNode.parentNode, 0]
+    return [node, offset]
+  }
+  const start = boundary(range.startContainer, range.startOffset)
+  const end = boundary(range.endContainer, range.endOffset)
+  return () => {
+    if (start[0].isConnected) range.setStart(start[0], Math.min(start[1],
+      start[0].length ?? start[0].childNodes.length))
+    if (end[0].isConnected) range.setEnd(end[0], Math.min(end[1],
+      end[0].length ?? end[0].childNodes.length))
+  }
+}
+
 // use binary search to find an offset value in a text node
 const bisectNode = (doc, node, cb, start = 0, end = node.nodeValue.length) => {
   if (end - start === 1) {
@@ -367,10 +387,12 @@ class View {
     for (const animation of this.#element.getAnimations?.() ?? []) animation.cancel()
     resetPageAlignment(this.document)
     if (this.#coverImage) layout = { ...layout, columnWidth: this.#vertical ? layout.height : layout.width, leafWidth: layout.width,
-      topMargin: 0, bottomMargin: 0, margin: 0, gap: 0, divisor: 1 }
+      topMargin: 0, bottomMargin: 0, margin: 0, gap: 0, divisor: 1, parallelTranslation: false }
+    const root = this.document.documentElement
+    if (layout.parallelTranslation) root.setAttribute('data-modu-parallel-translation', 'grid')
+    else root.removeAttribute('data-modu-parallel-translation')
     this.verticalPages = null
     if (this.#nativeVerticalColumns) {
-      const root = this.document.documentElement
       for (const property of ['-webkit-column-axis', 'column-height', 'column-wrap', 'row-gap', 'column-count'])
         root.style.removeProperty(property)
       this.#nativeVerticalColumns = false
@@ -381,7 +403,7 @@ class View {
     if (this.#column) this.columnize(layout, timing)
     else this.scrolled(layout, timing)
   }
-  scrolled({ gap, columnWidth, height }, timing) {
+  scrolled({ gap, columnWidth, height, parallelTranslation }, timing) {
     const styling = Date.now()
     const vertical = this.#vertical
     const doc = this.document
@@ -401,13 +423,14 @@ class View {
     this.setImageSize()
     timing?.('layout_styles', styling)
     const spacing = Date.now()
-    if (!this.#coverImage && !vertical && !this.#rtl) fitTextLineSpacing(doc, height)
+    if (!this.#coverImage && !vertical && !this.#rtl && !parallelTranslation)
+      fitTextLineSpacing(doc, height)
     timing?.('layout_spacing', spacing)
     const expanding = Date.now()
     this.expand()
     timing?.('layout_expand', expanding)
   }
-  columnize({ width, height, gap, columnWidth, topMargin, bottomMargin, leafWidth }, timing) {
+  columnize({ width, height, gap, columnWidth, topMargin, bottomMargin, leafWidth, parallelTranslation }, timing) {
     const styling = Date.now()
     const vertical = this.#vertical
     this.#size = width
@@ -457,9 +480,10 @@ class View {
     this.setImageSize()
     timing?.('layout_styles', styling)
     const spacing = Date.now()
-    if (!this.#coverImage && !vertical && !this.#rtl) fitTextLineSpacing(doc)
+    if (!this.#coverImage && !vertical && !this.#rtl && !parallelTranslation)
+      fitTextLineSpacing(doc)
     timing?.('layout_spacing', spacing)
-    const extent = this.#coverImage || vertical ? undefined : alignPaginatedText(doc,
+    const extent = this.#coverImage || vertical || parallelTranslation ? undefined : alignPaginatedText(doc,
       { width, height, gap, columnWidth, topMargin, bottomMargin }, this.#rtl, timing, () => this.#measureColumnExtent())
     const expanding = Date.now()
     this.expand(true, extent)
@@ -504,7 +528,32 @@ class View {
     const rootRect = this.document.documentElement.getBoundingClientRect()
     // WebKit can insert a leading column break in horizontal writing.
     const contentStart = this.#rtl ? rootRect.right - contentRect.right : contentRect.left - rootRect.left
-    return contentStart + contentRect.width
+    const extent = contentStart + contentRect.width
+    if (!this.#layout.parallelTranslation || extent <= this.#size) return extent
+
+    // A fragmented grid can extend past both its source and its translation.
+    // Count the last occupied column, including image-only chapter endings.
+    const last = Math.ceil(extent / this.#size)
+    const pageOf = rect => rect.width && rect.height ? Math.ceil(
+      (this.#rtl ? rootRect.right - rect.left : rect.right - rootRect.left) / this.#size) : 0
+    const range = this.document.createRange()
+    let occupied = 1
+    const visit = parent => {
+      for (let node = parent.lastChild; node && occupied < last; node = node.previousSibling) {
+        if (node.nodeType === 1) {
+          if (node.matches('script, style, template')) continue
+          const page = pageOf(node.getBoundingClientRect())
+          if (node.matches('img, svg, math, hr, video, audio, canvas, iframe, object, table')) {
+            occupied = Math.max(occupied, page)
+          } else if (!page || page > occupied) visit(node)
+        } else if ((node.nodeType === 3 || node.nodeType === 4) && node.data.trim()) {
+          range.selectNodeContents(node)
+          occupied = Math.max(occupied, pageOf(range.getBoundingClientRect()))
+        }
+      }
+    }
+    visit(this.document.body)
+    return Math.min(last, occupied) * this.#size
   }
   expand(notify = true, measuredExtent) {
     if (this.#destroyed) return
@@ -591,6 +640,7 @@ class View {
 
 // NOTE: everything here assumes the so-called "negative scroll type" for RTL
 export class Paginator extends HTMLElement {
+  #parallelTranslation = false
   static observedAttributes = [
     'flow', 'gap', 'top-margin', 'bottom-margin', 'background-color',
     'max-inline-size', 'max-block-size', 'max-column-count', 'column-threshold', 'bgimg-url',
@@ -618,6 +668,7 @@ export class Paginator extends HTMLElement {
   #index = -1
   #sectionCache
   #anchor = 0 // anchor view to a fraction (0-1), Range, or Element
+  #anchorTop = null
   #justAnchored = false
   #locked = false // while true, prevent any further navigation
   #navigationVersion = 0
@@ -1070,9 +1121,66 @@ export class Paginator extends HTMLElement {
     // this.#header.replaceChildren(...heads)
     // this.#footer.replaceChildren(...feet)
 
-    return { height, width, margin, gap, columnWidth, topMargin, bottomMargin,
-      divisor, leafWidth,
-      mobileImageFit: this.getAttribute('mobile-image-fit') === 'true' }
+    return layout
+  }
+  #measureLayout(vertical, width, height) {
+    const size = vertical ? height : width
+    const style = getComputedStyle(this.#top)
+    const maxInlineSize = parseFloat(style.getPropertyValue('--_column-threshold')) || parseFloat(style.getPropertyValue('--_max-inline-size'))
+    const maxColumnCount = parseInt(style.getPropertyValue('--_max-column-count'))
+    const margin = parseFloat(style.getPropertyValue('--_top-margin'))
+
+    const g = parseFloat(style.getPropertyValue('--_gap')) / 100
+    // The gap will be a percentage of the #container, not the whole view.
+    // This means the outer padding will be bigger than the column gap. Let
+    // `a` be the gap percentage. The actual percentage for the column gap
+    // will be (1 - a) * a. Let us call this `b`.
+    //
+    // To make them the same, we start by shrinking the outer padding
+    // setting to `b`, but keep the column gap setting the same at `a`. Then
+    // the actual size for the column gap will be (1 - b) * a. Repeating the
+    // process again and again, we get the sequence
+    //     x₁ = (1 - b) * a
+    //     x₂ = (1 - x₁) * a
+    //     ...
+    // which converges to x = (1 - x) * a. Solving for x, x = a / (1 + a).
+    // So to make the spacing even, we must shrink the outer padding with
+    //     f(x) = x / (1 + x).
+    // But we want to keep the outer padding, and make the inner gap bigger.
+    // So we apply the inverse, f⁻¹ = -x / (x - 1) to the column gap.
+    const gap = -g / (g - 1) * size
+
+    const bottomMargin = parseFloat(style.getPropertyValue('--_bottom-margin'))
+
+    const flow = this.getAttribute('flow')
+    const spreadWidth = vertical && flow !== 'scrolled' ? width : size
+    // A paginated parallel spread is one page containing both languages.
+    const parallelTranslation = this.#parallelTranslation && !vertical &&
+      (flow !== 'scrolled' || (width - 2 * gap >= 640 && globalThis.CSS?.supports?.('display', 'grid')))
+    const divisor = parallelTranslation ? 1 : maxColumnCount == 0
+      ? Math.max(1, Math.min(2, Math.ceil(spreadWidth / maxInlineSize)))
+      : maxColumnCount
+    // The column threshold controls pagination, not scrolling text width.
+    const columnWidth = flow === 'scrolled'
+      ? (vertical || this.hasAttribute('footnote') ? maxInlineSize : Math.max(1, size - 2 * gap))
+      : vertical ? Math.max(1, height - gap) : (size / divisor) - gap
+    const slotWidth = width / divisor
+    const leafWidth = Math.max(1, slotWidth - (divisor > 1 ? Math.min(gap, slotWidth / 2) : 0))
+    return { flow, height, width, margin, gap, columnWidth, maxInlineSize, divisor, leafWidth, parallelTranslation,
+      topMargin: margin, bottomMargin, mobileImageFit: this.getAttribute('mobile-image-fit') === 'true' }
+  }
+  setParallelTranslation(enabled, changeMode) {
+    const restoreAnchor = preserveRange(this.#anchor)
+    const scrollRange = this.#continuous?.textAnchor?.range
+    const restoreScrollAnchor = scrollRange !== this.#anchor ? preserveRange(scrollRange) : null
+    this.#parallelTranslation = enabled
+    changeMode()
+    restoreAnchor?.()
+    restoreScrollAnchor?.()
+    this.render()
+    const root = this.#view?.document?.documentElement
+    if (enabled && root)
+      console.info(`Reader parallel layout: ${root.getAttribute('data-modu-parallel-translation') || 'stacked'}`)
   }
   render() {
     if (this.#continuous) {
@@ -1671,8 +1779,21 @@ export class Paginator extends HTMLElement {
     }
     const range = this.#getVisibleRange()
     // don't set new anchor if relocation was to scroll to anchor
-    if (reason !== 'anchor' && reason !== 'navigation') this.#anchor = range
-    else this.#justAnchored = true
+    if (reason !== 'anchor' && reason !== 'navigation') {
+      this.#anchor = range
+      this.#anchorTop = range?.getBoundingClientRect?.().top ?? null
+    }
+    else {
+      this.#justAnchored = true
+      // A percentage locates the page once. Late translations can change its
+      // number, so subsequent layouts should follow the text the reader saw.
+      if (typeof this.#anchor === 'number' && !this.scrolled &&
+          this.#view.document.documentElement.hasAttribute('data-modu-parallel-translation') &&
+          range?.startContainer && range.startContainer !== this.#view.document.body) {
+        this.#anchor = range.cloneRange()
+        this.#anchor.collapse(true)
+      }
+    }
 
     const index = this.#index
     const detail = { reason, range, index,

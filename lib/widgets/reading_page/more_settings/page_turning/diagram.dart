@@ -5,6 +5,7 @@ enum PageTurningType {
   next,
   prev,
   menu,
+  contents,
 }
 
 Widget getPageTurningDiagram(

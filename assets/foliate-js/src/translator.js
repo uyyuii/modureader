@@ -3,7 +3,8 @@ export const TranslationMode = {
   OFF: 'off',
   TRANSLATION_ONLY: 'translation-only', 
   ORIGINAL_ONLY: 'original-only',
-  BILINGUAL: 'bilingual'
+  BILINGUAL: 'bilingual',
+  PARALLEL: 'parallel'
 }
 
 // Make TranslationMode globally available for debugging
@@ -22,6 +23,9 @@ const translate = async (text, sessionId) => {
   }
 }
 
+const PREFETCH_CACHE_ENTRIES = 512
+const PREFETCH_CACHE_CHARACTERS = 512 * 1024
+
 export class Translator {
   #translationMode = TranslationMode.OFF
   observedElements = new Set()
@@ -31,6 +35,9 @@ export class Translator {
   #targetLanguage
   #sessionId = null
   #queue = []
+  #prefetchQueue = []
+  #prefetchActive = null
+  #prefetched = new Map()
   #pending = new Set()
   #running = false
   #destroyed = false
@@ -96,7 +103,7 @@ export class Translator {
     )
   }
 
-  async setTranslationMode(mode, sessionId, targetLanguage) {
+  setTranslationMode(mode, sessionId, targetLanguage, refreshLayout = true) {
     if (this.#destroyed) return
     this.#pruneDocuments()
     if (!Object.values(TranslationMode).includes(mode)) {
@@ -119,14 +126,14 @@ export class Translator {
       
       if (mode === TranslationMode.OFF) {
         // Turn off translation
-        this.#updateTranslationDisplay()
+        this.#updateTranslationDisplay(refreshLayout)
       } else if (oldMode === TranslationMode.OFF) {
         // Turn on translation - force translate visible elements and wait for completion
-        this.#updateTranslationDisplay()
+        this.#updateTranslationDisplay(refreshLayout)
         this.#forceTranslateVisibleElements()
       } else {
         // Just update display mode
-        this.#updateTranslationDisplay()
+        this.#updateTranslationDisplay(refreshLayout)
         // Shorter translations can reveal paragraphs without a new observer entry.
         this.#forceTranslateVisibleElements()
       }
@@ -159,6 +166,7 @@ export class Translator {
     
     textElements.forEach(element => {
       if (!this.observedElements.has(element)) {
+        if (this.#translationMode === TranslationMode.PARALLEL) this.#wrapParallelSource(element)
         this.#observer.observe(element)
         this.observedElements.add(element)
         // console.log('Added element to observer:', element.tagName, element.textContent?.substring(0, 50))
@@ -220,18 +228,25 @@ export class Translator {
         }
         
         const hasDirectText = Array.from(child.childNodes).some(node => {
+          if (node.__moduTranslationSource === true || node.__moduPageRun === true) return true
           if (node.nodeType === Node.TEXT_NODE && node.textContent?.trim()) {
             return true
           }
-          if (node.nodeType === Node.ELEMENT_NODE && node.tagName === 'SPAN') {
+          if (node.nodeType === Node.ELEMENT_NODE && node.localName === 'span') {
             return true
           }
           return false
         })
         
+        // EPUB prose may consist entirely of inline links or emphasis.
+        // Keep the paragraph as the unit for both translation and column layout.
+        const inlineParagraph = !hasDirectText && child.matches('p, h1, h2, h3, h4, h5, h6, dt, dd, blockquote, div') &&
+          child.children.length > 0 &&
+          Array.from(child.children).every(el => el.matches('a, em, strong, b, i, u, small, cite, q, font, mark, sub, sup, br, span')) &&
+          child.textContent?.trim()
         if (child.children.length === 0 && child.textContent?.trim()) {
           elements.push(child)
-        } else if (hasDirectText && !child.querySelector(
+        } else if ((hasDirectText || inlineParagraph) && !child.querySelector(
           'p,div,section,article,blockquote,ul,ol,table,h1,h2,h3,h4,h5,h6')) {
           elements.push(child)
         } else if (child.children.length > 0) {
@@ -256,6 +271,19 @@ export class Translator {
       this.#translatedElements.delete(element)
     }
     this.#queue = this.#queue.filter(job => this.observedElements.has(job.element))
+  }
+
+  #cachePrefetched(text, translated) {
+    if (text.length + translated.length > PREFETCH_CACHE_CHARACTERS) return
+    this.#prefetched.delete(text)
+    this.#prefetched.set(text, translated)
+    let characters = 0
+    for (const [source, result] of this.#prefetched) characters += source.length + result.length
+    while (this.#prefetched.size > PREFETCH_CACHE_ENTRIES || characters > PREFETCH_CACHE_CHARACTERS) {
+      const source = this.#prefetched.keys().next().value
+      characters -= source.length + this.#prefetched.get(source).length
+      this.#prefetched.delete(source)
+    }
   }
 
   #isVisible(element) {
@@ -303,6 +331,28 @@ export class Translator {
         }
       }
     } finally { this.#running = false }
+    void this.#prefetchNext()
+  }
+
+  async #prefetchNext() {
+    if (this.#prefetchActive || this.#running || this.#destroyed) return
+    while (this.#prefetchQueue.length) {
+      const ahead = this.#prefetchQueue.shift()
+      if (ahead.generation !== this.#generation || ahead.sessionId !== this.#sessionId ||
+          this.#translationMode === TranslationMode.OFF || window.document.hidden ||
+          this.#prefetched.has(ahead.text)) continue
+      this.#prefetchActive = ahead
+      try {
+        ahead.result = translate(ahead.text, ahead.sessionId, ahead.prefetchPages)
+        const result = await ahead.result
+        if (!this.#destroyed && ahead.generation === this.#generation &&
+            ahead.sessionId === this.#sessionId && this.#translationMode !== TranslationMode.OFF &&
+            !window.document.hidden && typeof result === 'string' && result.trim()) {
+          this.#cachePrefetched(ahead.text, result)
+        }
+      } finally { this.#prefetchActive = null }
+      if (this.#running || this.#destroyed) return
+    }
   }
 
   async #translateElement(element, generation, sessionId) {
@@ -313,7 +363,15 @@ export class Translator {
     if (!text) return
     
     try {
-      const translatedText = await translate(text, sessionId)
+      let translatedText = this.#prefetched.get(text)
+      const active = this.#prefetchActive
+      if (!translatedText && active?.text === text && active.generation === generation &&
+          active.sessionId === sessionId) translatedText = await active.result
+      if (typeof translatedText !== 'string' || !translatedText.trim()) {
+        if (generation !== this.#generation || this.#destroyed) return
+        this.#prefetchQueue = this.#prefetchQueue.filter(job => job.text !== text)
+        translatedText = await translate(text, sessionId, 0)
+      }
       if (this.#destroyed || generation !== this.#generation ||
           this.#translationMode === TranslationMode.OFF || !element.isConnected ||
           !element.ownerDocument?.defaultView || !this.observedElements.has(element) ||
@@ -339,8 +397,9 @@ export class Translator {
     }
     
     // Create translation wrapper
-    const wrapper = element.ownerDocument.createElement('span')
+    const wrapper = element.ownerDocument.createElementNS('http://www.w3.org/1999/xhtml', 'span')
     wrapper.className = 'translated-text'
+    wrapper.__moduTranslationOutput = true
     if (this.#targetLanguage && this.#targetLanguage !== 'auto') wrapper.lang = this.#targetLanguage
     wrapper.setAttribute('data-translation-mark', '1')
     wrapper.style.display = 'block'
@@ -383,6 +442,7 @@ export class Translator {
         break
         
       case TranslationMode.BILINGUAL:
+      case TranslationMode.PARALLEL:
         this.#restoreOriginalText(element)
         translationWrapper.style.display = 'block'
         break
@@ -459,18 +519,37 @@ export class Translator {
     this.observedElements.forEach(element => this.#enqueue(element))
   }
 
-  #updateTranslationDisplay() {
-    // console.log('Updating translation display for mode:', this.#translationMode, 'Elements:', this.observedElements.size)
+  #wrapParallelSource(element) {
+    if (element.hasAttribute('data-modu-translation-pair') ||
+        !element.matches('p, div, blockquote, dt, dd, h1, h2, h3, h4, h5, h6') ||
+        element.closest('table, figure, svg, math') ||
+        element.querySelector('img, svg, video, audio, iframe, ruby, math')) return
+    const source = element.ownerDocument.createElementNS('http://www.w3.org/1999/xhtml', 'modu-translation-source')
+    source.__moduTranslationSource = true
+    source.setAttribute('dir', 'auto')
+    for (const node of Array.from(element.childNodes)) {
+      if (node.__moduTranslationOutput !== true) source.appendChild(node)
+    }
+    element.insertBefore(source, element.firstChild)
+    element.setAttribute('data-modu-translation-pair', '')
+  }
+
+  #unwrapParallelSource(element) {
+    const source = element.firstChild
+    if (source?.__moduTranslationSource !== true) return
+    while (source.firstChild) element.insertBefore(source.firstChild, source)
+    source.remove()
+    element.removeAttribute('data-modu-translation-pair')
+  }
+
+  #updateTranslationDisplay(refreshLayout) {
     this.observedElements.forEach(element => {
       const translationWrapper = element.querySelector('.translated-text')
-      if (translationWrapper) {
-        // console.log('Updating display for element with translation:', element)
-        this.#updateElementDisplay(element, translationWrapper)
-      } else {
-        // console.log('No translation wrapper found for element:', element)
-      }
+      if (this.#translationMode !== TranslationMode.PARALLEL) this.#unwrapParallelSource(element)
+      if (translationWrapper) this.#updateElementDisplay(element, translationWrapper)
+      if (this.#translationMode === TranslationMode.PARALLEL) this.#wrapParallelSource(element)
     })
-    this.#refreshLayout(this.observedElements)
+    if (refreshLayout) this.#refreshLayout(this.observedElements)
   }
 
   destroy() {
@@ -478,6 +557,7 @@ export class Translator {
     if (this.#destroyed) return
     this.#destroyed = true
     this.#translationMode = TranslationMode.OFF
+    for (const element of this.observedElements) this.#unwrapParallelSource(element)
     this.clearTranslations()
     this.#observer = null
   }
