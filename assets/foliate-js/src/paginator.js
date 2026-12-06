@@ -1121,7 +1121,13 @@ export class Paginator extends HTMLElement {
     // this.#header.replaceChildren(...heads)
     // this.#footer.replaceChildren(...feet)
 
-    return layout
+    // A paginated parallel spread is one physical page containing both languages.
+    // Keep this in sync with #measureLayout so both layout paths agree.
+    const parallelTranslation = this.#parallelTranslation && !vertical &&
+      (flow !== 'scrolled' || (width - 2 * gap >= 640 && globalThis.CSS?.supports?.('display', 'grid')))
+    return { flow, margin, gap, columnWidth, topMargin, bottomMargin, width, height,
+      divisor, leafWidth, parallelTranslation,
+      mobileImageFit: this.getAttribute('mobile-image-fit') === 'true' }
   }
   #measureLayout(vertical, width, height) {
     const size = vertical ? height : width
