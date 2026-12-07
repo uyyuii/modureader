@@ -58,10 +58,32 @@
     });
   }
 
-  // Load PDF first: book metadata extraction may start as soon as book.js runs.
+  // The engine only opens one book per page load, and the caller knows its
+  // format. Reflowable (EPUB) books never touch PDF.js, so warming its 570 KB
+  // bundle ahead of the reader delayed every EPUB open for nothing.
+  var formatMatch = window.location.search.match(/docFormat=(?:%22)?([A-Za-z0-9]+)/);
+  var docFormat = formatMatch ? formatMatch[1].toLowerCase() : '';
+  var needsPdf = docFormat !== 'epub';
+
   var modern = apple || (chromeVersion !== null && chromeVersion >= 100);
-  load(modern ? './src/vendor/pdfjs/pdf.js' : './dist/pdf-legacy.js', false)
-    .then(function () { return load(modern ? './src/book.js' : './dist/bundle.js', modern); })
+  if (modern) {
+    // PDF.js and the reader module graph are independent: fetch them
+    // together and let book.js await the guard before parsing a PDF.
+    window.__pdfjsReady = needsPdf
+      ? load('./src/vendor/pdfjs/pdf.js', false)
+      : Promise.resolve();
+    window.__pdfjsReady.catch(function () {});
+    Promise.all([window.__pdfjsReady, load('./src/book.js', true)])
+      .then(function () {
+        loading = false;
+        window.removeEventListener('error', scriptError);
+      })
+      .catch(scriptError);
+    return;
+  }
+  // Legacy bundle embeds its own PDF.js; keep the original serial order.
+  load('./dist/pdf-legacy.js', false)
+    .then(function () { return load('./dist/bundle.js', false); })
     .then(function () {
       loading = false;
       window.removeEventListener('error', scriptError);

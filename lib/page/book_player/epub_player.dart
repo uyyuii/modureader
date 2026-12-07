@@ -117,6 +117,9 @@ class EpubPlayer extends ConsumerStatefulWidget {
   /// two-step toolbar -> quick panel -> gear path.
   final VoidCallback? onCenterSettingsTap;
 
+  /// Fired once the engine has opened the book and painted its first page.
+  final VoidCallback? onFirstPaint;
+
   const EpubPlayer(
       {super.key,
       required this.showOrHideAppBarAndBottomBar,
@@ -125,7 +128,8 @@ class EpubPlayer extends ConsumerStatefulWidget {
       required this.onLoadEnd,
       required this.initialThemes,
       required this.updateParent,
-      this.onCenterSettingsTap});
+      this.onCenterSettingsTap,
+      this.onFirstPaint});
 
   @override
   ConsumerState<EpubPlayer> createState() => EpubPlayerState();
@@ -2005,6 +2009,9 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
             _chapterFontFailed = _chapterLoadFailed && data['reason'] == 'font';
             if (data['state'] == 'ready') _readerLoadFailed = false;
           });
+          // The first committed chapter already covers the reader surface, so
+          // the opening veil can go even if onLoadEnd is still queued.
+          if (data['state'] == 'ready') widget.onFirstPaint?.call();
         });
     controller.addJavaScriptHandler(
         handlerName: 'onReaderLoadError',
@@ -2018,6 +2025,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
             _readerReady = true;
             _readerLoadFailed = false;
           });
+          widget.onFirstPaint?.call();
           _configureEinkPreferences();
           _configureOcrPrecache();
           readingPageKey.currentState?.refreshDocumentReaderActivity();
@@ -3115,6 +3123,12 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
               url,
               _rendererRecoveryCfi ?? initialCfi,
               cssBookKey: cssBookKey,
+              // Only EPUB is positively known to skip PDF.js; every other
+              // container keeps the previous "preload it" behaviour.
+              docFormat:
+                  widget.book.filePath.toLowerCase().endsWith('.epub')
+                      ? 'epub'
+                      : 'pdf',
               backgroundColor: backgroundColor,
               textColor: textColor,
               isDarkMode: Theme.of(context).brightness == Brightness.dark,

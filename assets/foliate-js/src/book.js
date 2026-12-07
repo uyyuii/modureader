@@ -382,6 +382,8 @@ const loadBook = async file => {
   }
   else if (await isPDF(file)) {
     isPdf = true;
+    // The reader page may start PDF.js in parallel with this module graph.
+    if (globalThis.__pdfjsReady) await globalThis.__pdfjsReady
     const { makePDF } = await import('./pdf.js')
     book = await makePDF(file)
   }

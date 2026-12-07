@@ -1,5 +1,8 @@
 import 'package:anx_reader/widgets/reading_page/more_settings/more_settings.dart';
 import 'package:anx_reader/widgets/reading_page/reader_menu_appearance.dart';
+import 'package:anx_reader/service/book_player/reading_appearance.dart';
+import 'package:anx_reader/models/custom_css_profile.dart';
+import 'package:anx_reader/widgets/bookshelf/book_cover.dart';
 import 'package:anx_reader/utils/app_motion.dart';
 import 'package:anx_reader/widgets/reading_page/reader_top_actions.dart';
 import 'package:anx_reader/widgets/reading_page/harmony_reader_toolbar.dart';
@@ -19,6 +22,7 @@ import 'package:anx_reader/utils/log/common.dart';
 import 'dart:math' as math;
 import 'package:anx_reader/service/reader_fullscreen.dart';
 import 'package:anx_reader/utils/platform_utils.dart';
+import 'package:path/path.dart' as p;
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/dao/reading_time.dart';
@@ -467,6 +471,10 @@ class ReadingPageState extends ConsumerState<ReadingPage>
   bool _isResizingAiChat = false;
   final _bookmarkExists = ValueNotifier(false);
   bool? _documentImages;
+  /// Flipped once the engine has painted its first page. Drives the opening
+  /// veil, which replaces the bare background colour during engine start-up.
+  final ValueNotifier<bool> _readerFirstPaint = ValueNotifier(false);
+  Timer? _veilSafety;
   // Menu-only rebuilds need not rebuild the reader; inherited theme/size
   // changes and the player's own state still reach this retained child.
   late final EpubPlayer _player = EpubPlayer(
@@ -480,6 +488,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     onLoadEnd: onLoadEnd,
     initialThemes: widget.initialThemes,
     updateParent: updateState,
+    onFirstPaint: () => _readerFirstPaint.value = true,
     onCenterSettingsTap: openRichSettings,
   );
   bool _searchDialogOpen = false;
@@ -697,16 +706,22 @@ class ReadingPageState extends ConsumerState<ReadingPage>
         _requestReaderFocus();
       }
     });
-    // delay 1000ms to prevent hero animation
-    if (widget.heroTag == null) {
+    // Closing needs a cover tag. It is already the cover path whenever the
+    // open animation is on, so only the disabled case has to wait for the
+    // route animation to finish -- and that rebuild is a full reader rebuild.
+    if (widget.heroTag == null && !Prefs().openBookAnimation) {
       Future.delayed(const Duration(milliseconds: 2000), () {
-        if (mounted) {
+        if (mounted && heroTag != _book.coverFullPath) {
           setState(() {
             heroTag = _book.coverFullPath;
           });
         }
       });
     }
+    // Never let a stalled engine hide the book behind the opening veil.
+    _veilSafety = Timer(const Duration(seconds: 8), () {
+      _readerFirstPaint.value = true;
+    });
     super.initState();
   }
 
@@ -736,7 +751,24 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     _readerFocusNode.dispose();
     _readerWebViewFocusScope.dispose();
     _bookmarkExists.dispose();
+    _veilSafety?.cancel();
+    _readerFirstPaint.dispose();
     super.dispose();
+  }
+
+  /// Same surface colour the engine paints, so the veil and the first page
+  /// never hand over through a visible seam.
+  Color _openingBackgroundColor(BuildContext context) {
+    final theme = readingThemeForDisplay(
+      Prefs.forReading(customCssBookKey(_book)),
+      themes: widget.initialThemes,
+      isDarkMode: Theme.of(context).brightness == Brightness.dark,
+    );
+    final hex = theme.backgroundColor;
+    final argb = int.tryParse(
+        hex.length == 8 ? '0x$hex' : '0x${hex.padLeft(8, 'F')}');
+    if (argb != null) return Color(argb);
+    return Theme.of(context).scaffoldBackgroundColor;
   }
 
   final _fullscreen = ReaderFullscreenSession();
@@ -1270,6 +1302,9 @@ class ReadingPageState extends ConsumerState<ReadingPage>
       classical: classical,
       bookId: _book.id,
       epubPlayerKey: epubPlayerKey,
+      supportsParallel: reflow == null &&
+          const {'.epub', '.txt'}
+              .contains(p.extension(_book.filePath).toLowerCase()),
       pageTranslationMode: classical
           ? reflow?.classicalTranslationMode
           : reflow?.translationMode,
@@ -2142,6 +2177,19 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                                       node: _readerWebViewFocusScope,
                                       child: _player,
                                     ),
+                                    // Engine start-up is a few hundred ms on
+                                    // Android. A bare theme colour reads as a
+                                    // frozen screen, so show the book opening.
+                                    Positioned.fill(
+                                      child: IgnorePointer(
+                                        child: _ReaderOpeningVeil(
+                                          ready: _readerFirstPaint,
+                                          book: _book,
+                                          background: _openingBackgroundColor(
+                                              context),
+                                        ),
+                                      ),
+                                    ),
                                     if (documentPlayer
                                                 ?.supportsDocumentImages ==
                                             true &&
@@ -2345,6 +2393,85 @@ class ReadingPageState extends ConsumerState<ReadingPage>
         _handleReaderBack();
       },
       child: BookImportDropTarget(child: reader),
+    );
+  }
+}
+
+/// Fills the reader surface while the native engine opens the book.
+///
+/// The WebView is transparent until its first chapter commits, so without
+/// this layer the reader shows a flat theme colour for a second or more.
+/// Once [ready] flips it paints nothing, so a settled reader pays no cost.
+class _ReaderOpeningVeil extends StatelessWidget {
+  const _ReaderOpeningVeil({
+    required this.ready,
+    required this.book,
+    required this.background,
+  });
+
+  final ValueListenable<bool> ready;
+  final Book book;
+  final Color background;
+
+  @override
+  Widget build(BuildContext context) {
+    // A tint of the page colour works on paper, sepia and night themes alike.
+    final foreground = Color.lerp(
+      background,
+      background.computeLuminance() > 0.5 ? Colors.black : Colors.white,
+      0.3,
+    )!;
+    return ValueListenableBuilder<bool>(
+      valueListenable: ready,
+      builder: (context, done, _) => AnimatedOpacity(
+        opacity: done ? 0 : 1,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOut,
+        // A zero-opacity layer paints nothing; disabling tickers as well
+        // stops the progress animation from costing frames afterwards.
+        child: TickerMode(
+          enabled: !done,
+          child: ColoredBox(
+            color: background,
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(6),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.18),
+                          blurRadius: 18,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
+                    ),
+                    child: SizedBox(
+                      width: 76,
+                      height: 108,
+                      child: BookCover(book: book, radius: 6),
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+                  SizedBox(
+                    width: 46,
+                    height: 2,
+                    child: LinearProgressIndicator(
+                      minHeight: 2,
+                      backgroundColor: foreground.withValues(alpha: 0.16),
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        foreground.withValues(alpha: 0.5),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

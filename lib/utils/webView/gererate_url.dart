@@ -24,6 +24,7 @@ String generateUrl(
   Map<String, double>? selectionSafeInsets,
   Map<String, dynamic>? verticalPageChrome,
   String? cssBookKey,
+  String? docFormat,
 }) {
   final stylePrefs = Prefs.forReading(cssBookKey);
   String indexHtmlPath =
@@ -156,6 +157,8 @@ String generateUrl(
   Map<String, dynamic> params = {
     'importing': importing,
     if (importing) 'inspectDocumentOnImport': inspectDocumentOnImport,
+    // Lets the reader page skip PDF.js entirely for reflowable books.
+    if (docFormat != null) 'docFormat': docFormat,
     'url': url,
     'initialCfi': cfi,
     'style': style,

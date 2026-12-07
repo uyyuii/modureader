@@ -3,6 +3,10 @@
 const fallbacks = new WeakMap();
 const waits = new WeakMap();
 
+// How long the first page may wait for embedded faces before it is committed
+// with whatever is already decoded. Later faces still re-paginate the chapter.
+const FONT_SOFT_DEADLINE_MS = 450;
+
 // A new user style/font choice must not be masked by a previous fallback.
 export function clearReaderFontFallback(doc) {
   waits.delete(doc);
@@ -104,6 +108,7 @@ export async function waitForReaderFonts(doc, signal) {
     }
   }
   let cancel;
+  let deadline;
   try {
     const ready = requests.size
       ? Promise.all([...requests].map(async ([font, {chars, elements}]) => {
@@ -128,10 +133,17 @@ export async function waitForReaderFonts(doc, signal) {
       new Promise(resolve => {
         cancel = () => resolve(false);
         signal?.addEventListener('abort', cancel, { once: true });
+      }),
+      // A first render must not stay blank for a slow subset face. Commit the
+      // chapter now; the paginator's `loadingdone` listener re-renders once
+      // the remaining faces land, so only the metrics settle late.
+      new Promise(resolve => {
+        deadline = setTimeout(() => resolve(active()), FONT_SOFT_DEADLINE_MS);
       })]);
   } catch {
     return false;
   } finally {
+    if (deadline) clearTimeout(deadline);
     if (cancel) signal?.removeEventListener('abort', cancel);
   }
 }
