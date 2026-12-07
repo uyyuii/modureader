@@ -113,8 +113,7 @@ class Server {
           },
         );
       }
-      String content =
-          await _loadAsset('assets/foliate-js/${uriPath.substring(12)}');
+      final assetPath = 'assets/foliate-js/${uriPath.substring(12)}';
 
       // Determine content type based on file extension
       String contentType;
@@ -129,6 +128,21 @@ class Server {
       } else {
         contentType = 'application/octet-stream';
       }
+
+      // Scripts are the only sizeable assets here (pdf.worker.js alone is
+      // ~2 MB). Serving the raw buffer skips a full UTF-8 decode plus an
+      // encode back to bytes on every page load.
+      if (uriPath.endsWith('.js')) {
+        final data = await rootBundle.load(assetPath);
+        return shelf.Response.ok(
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+          headers: {
+            'Content-Type': contentType,
+          },
+        );
+      }
+
+      String content = await _loadAsset(assetPath);
 
       return shelf.Response.ok(
         content,

@@ -401,11 +401,24 @@ const loadBook = async file => {
   return book
 }
 
+// Opening diagnostics. The Flutter handlers do not exist yet while the engine
+// graph and the book file are loading, so stamps are collected here and
+// flushed as regular `chapter-state: timing` events once the reader is up.
+const loadMarks = []
+const markLoad = (stage, ms) => {
+  if (!Number.isFinite(ms) || ms < 0) return
+  loadMarks.push([stage, Math.round(ms)])
+}
+
 const getView = async file => {
+  const parseStarted = performance.now()
   const book = await loadBook(file)
+  markLoad('book_parse', performance.now() - parseStarted)
   const view = document.createElement('foliate-view')
   document.body.append(view)
+  const openStarted = performance.now()
   await view.open(book)
+  markLoad('view_open', performance.now() - openStarted)
   return view
 }
 
@@ -1686,12 +1699,23 @@ const open = async (file, cfi) => {
   }
   
   if (!importing) {
+    flushLoadMarks()
     callFlutter('onLoadEnd')
     onSetToc()
     callFlutter('renderAnnotations')
   }
 }
 
+const flushLoadMarks = () => {
+  for (const [stage, ms] of loadMarks) {
+    try {
+      const pending = callFlutter('onReaderChapterState',
+        { state: 'timing', stage, durationMs: ms })
+      pending?.catch?.(() => {})
+    } catch {}
+  }
+  loadMarks.length = 0
+}
 
 const callFlutter = (name, data) => {
   // console.log('callFlutter', name, data)
@@ -2687,12 +2711,21 @@ var initialCfi = JSON.parse(urlParams.get('initialCfi'))
 var style = JSON.parse(urlParams.get('style'))
 var readingRules = JSON.parse(urlParams.get('readingRules'))
 
+if (window.__engineStart) {
+  markLoad('engine_page', window.__engineStart)
+  markLoad('engine_scripts', performance.now() - window.__engineStart)
+}
+
+const fetchStarted = performance.now()
 fetch(url)
   .then(res => {
     if (!res.ok) throw new Error(`Book request failed: HTTP ${res.status}`)
     return res.blob()
   })
-  .then(blob => open(new File([blob], new URL(url, window.location.origin).pathname), initialCfi))
+  .then(blob => {
+    markLoad('book_fetch', performance.now() - fetchStarted)
+    return open(new File([blob], new URL(url, window.location.origin).pathname), initialCfi)
+  })
   .catch(async e => {
     if (importing) await callFlutter('onImportError', { name: e.name, message: e.message })
     else await callFlutter('onReaderLoadError', { name: e.name })

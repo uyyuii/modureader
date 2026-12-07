@@ -1,5 +1,7 @@
 // Keep the bootstrap ES5-parseable so unsupported WebViews can report failure.
 (function () {
+  // Navigation start -> engine ready, reported by the reader as `engine_page`.
+  window.__engineStart = performance.now();
   var ua = navigator.userAgent || '';
   var platform = navigator.platform || '';
   console.log('ModuUA ' + ua);
