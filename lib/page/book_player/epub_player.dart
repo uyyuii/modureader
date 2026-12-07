@@ -2010,12 +2010,19 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
             if (data['state'] == 'ready') _readerLoadFailed = false;
           });
           // The first committed chapter already covers the reader surface, so
-          // the opening veil can go even if onLoadEnd is still queued.
-          if (data['state'] == 'ready') widget.onFirstPaint?.call();
+          // the opening veil can go even if onLoadEnd is still queued. A failed
+          // chapter must reveal its retry notice instead of staying hidden.
+          if (data['state'] == 'ready' || data['state'] == 'failed') {
+            widget.onFirstPaint?.call();
+          }
         });
     controller.addJavaScriptHandler(
         handlerName: 'onReaderLoadError',
-        callback: (_) => _showReaderLoadFailure());
+        callback: (_) {
+          // The opening veil must not hide the failure notice.
+          widget.onFirstPaint?.call();
+          _showReaderLoadFailure();
+        });
     controller.addJavaScriptHandler(
         handlerName: 'onLoadEnd',
         callback: (args) async {
