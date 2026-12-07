@@ -2409,7 +2409,7 @@ class _ReaderOpeningVeil extends StatelessWidget {
     required this.background,
   });
 
-  final ValueListenable<bool> ready;
+  final ValueNotifier<bool> ready;
   final Book book;
   final Color background;
 
