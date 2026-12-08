@@ -1998,21 +1998,28 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
                         : null);
             return;
           }
+          final state = data['state'];
+          final reason = data['reason'];
           RuntimeDiagnostics.record(RuntimeEvent.reader,
-              state: data['state'] is String ? data['state'] as String : null,
+              state: state is String ? state : null,
+              reason: reason is String ? reason : null,
               durationMs: duration is num && duration.isFinite && duration >= 0
                   ? duration.toInt()
                   : null);
+          // A failure arriving while nothing is loading belongs to a navigation
+          // the reader has already left. Showing its notice would blame the
+          // chapter on screen, which is what makes the error look intermittent.
+          if (state == 'failed' && !_chapterLoading) return;
           setState(() {
-            _chapterLoading = data['state'] == 'loading';
-            _chapterLoadFailed = data['state'] == 'failed';
-            _chapterFontFailed = _chapterLoadFailed && data['reason'] == 'font';
-            if (data['state'] == 'ready') _readerLoadFailed = false;
+            _chapterLoading = state == 'loading';
+            _chapterLoadFailed = state == 'failed';
+            _chapterFontFailed = _chapterLoadFailed && reason == 'font';
+            if (state == 'ready') _readerLoadFailed = false;
           });
           // The first committed chapter already covers the reader surface, so
           // the opening veil can go even if onLoadEnd is still queued. A failed
           // chapter must reveal its retry notice instead of staying hidden.
-          if (data['state'] == 'ready' || data['state'] == 'failed') {
+          if (state == 'ready' || state == 'failed') {
             widget.onFirstPaint?.call();
           }
         });

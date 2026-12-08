@@ -297,7 +297,10 @@ class View {
           if (settled || processing) return
           // The native load event can itself wait for publisher fonts. Do not
           // impose a second deadline that defeats the cancellable font wait.
-          if (this.#destroyed) throw new Error('Reader view closed')
+          // The paginator was replaced while this frame was loading: a
+          // cancellation, not a chapter the reader should be told about.
+          if (this.#destroyed) throw Object.assign(
+            new Error('Reader view closed'), { name: 'AbortError' })
           const doc = this.document
           // Ignore the initial blank iframe event, not the requested chapter.
           if (doc?.URL === 'about:blank' && src !== 'about:blank') return
@@ -327,9 +330,17 @@ class View {
           const ready = await waitForReaderFonts(doc, fonts.signal)
           if (settled) return
           timing('chapter_fonts', fontStarted)
-          if (this.#destroyed) throw new Error('Reader view closed')
+          // The paginator was replaced while this frame was loading: a
+          // cancellation, not a chapter the reader should be told about.
+          if (this.#destroyed) throw Object.assign(
+            new Error('Reader view closed'), { name: 'AbortError' })
           if (this.document !== doc || !doc.body) throw documentError()
-          if (!ready) throw new Error('Reader font loading failed')
+          // An aborted wait is a replaced navigation, not a font that failed.
+          if (!ready) {
+            if (fonts.signal.aborted) throw Object.assign(
+              new Error('Reader font wait cancelled'), { name: 'AbortError' })
+            throw new Error('Reader font loading failed')
+          }
           // Measure the latest viewport, including resizes during font loading.
           const layoutStarted = Date.now()
           const layout = beforeRender?.({ vertical, rtl })
@@ -2034,23 +2045,40 @@ export class Paginator extends HTMLElement {
     const started = Date.now()
     this.#lastNavigation = { index, anchor, select }
     this.dispatchEvent(new CustomEvent('chapter-state', { detail: { state: 'loading' } }))
-    try {
-      const result = await this.#loadSection({ index, anchor, select })
-      this.dispatchEvent(new CustomEvent('chapter-state', { detail: {
-        state: 'ready', durationMs: Math.max(0, Date.now() - started),
-      } }))
-      return result
-    } catch (error) {
-      const reason = error.message === 'Reader font loading failed' ? 'font'
-        : error.name === 'ReaderChapterDocumentError' ? 'document' : 'chapter'
-      if (error.name !== 'AbortError')
+    // One silent retry. A chapter can fail to attach once because a preload was
+    // discarded, a blob was revoked, or the frame lost a race with navigation;
+    // retrying is exactly what the reader does by hand when the notice appears.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const result = await this.#loadSection({ index, anchor, select })
+        this.dispatchEvent(new CustomEvent('chapter-state', { detail: {
+          state: 'ready', durationMs: Math.max(0, Date.now() - started),
+        } }))
+        return result
+      } catch (error) {
+        const cancelled = error.name === 'AbortError' || this.#destroyed
+        const reason = error.message === 'Reader font loading failed' ? 'font'
+          : error.name === 'ReaderChapterDocumentError' ? 'document' : 'chapter'
+        if (cancelled) {
+          // Leaving a chapter, closing the reader or replacing a pending font
+          // wait is not a failure of the chapter the reader is looking at.
+          this.dispatchEvent(new CustomEvent('chapter-state', { detail: {
+            state: 'cancelled', reason, index,
+            durationMs: Math.max(0, Date.now() - started),
+          } }))
+          throw error
+        }
+        if (attempt === 0) {
+          console.warn(`Reader chapter retry: index=${index}, reason=${reason}`)
+          continue
+        }
         console.warn(`Reader chapter load failed: index=${index}, reason=${reason}`)
-      this.dispatchEvent(new CustomEvent('chapter-state', { detail: {
-        state: error.name === 'AbortError' ? 'cancelled' : 'failed',
-        reason, index,
-        durationMs: Math.max(0, Date.now() - started),
-      } }))
-      throw error
+        this.dispatchEvent(new CustomEvent('chapter-state', { detail: {
+          state: 'failed', reason, index,
+          durationMs: Math.max(0, Date.now() - started),
+        } }))
+        throw error
+      }
     }
   }
   async #loadSection({ index, anchor, select }) {

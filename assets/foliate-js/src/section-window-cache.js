@@ -1,6 +1,12 @@
 // Keep chapter URLs (and their loader-owned CSS/images/fonts) alive around the
 // visible section. No hidden iframe: prefetch must not execute book scripts,
 // start translation, emit reading events or mutate the visible selection.
+// Discarding a preload is a cancellation, not a failure. The paginator maps
+// AbortError to `cancelled` and every other name to `failed`, so a plain Error
+// here surfaces as "chapter loading failed" for a chapter nobody asked for.
+const preloadCancelled = () => Object.assign(
+  new Error('Chapter preload cancelled'), { name: 'AbortError' })
+
 export class SectionWindowCache {
   #sections
   #entries = new Map()
@@ -51,13 +57,16 @@ export class SectionWindowCache {
     if (entry.state === 'ready') this.#sections[entry.index].unload?.()
     else if (entry.state === 'queued') {
       this.#queue = this.#queue.filter(value => value !== entry)
-      entry.reject(new Error('Chapter preload cancelled'))
+      entry.reject(preloadCancelled())
     }
     // An active load owns one loader reference. Release it after completion,
     // never while an iframe or another load might still use its blob URLs.
   }
   load(index, { background = false } = {}) {
-    if (this.#closed) return Promise.reject(new Error('Chapter cache closed'))
+    // A closed cache only happens while the reader is being torn down; that is
+    // a cancellation for the pending navigation, not a broken chapter.
+    if (this.#closed) return Promise.reject(Object.assign(
+      new Error('Chapter cache closed'), { name: 'AbortError' }))
     if (!this.#sections[index]?.load) return Promise.reject(new Error('Invalid section'))
     if (!background) {
       this.#stopTimer()
@@ -97,7 +106,7 @@ export class SectionWindowCache {
       if (typeof src !== 'string' || !src) throw new Error('Empty chapter URL')
       if (entry.discarded) {
         this.#sections[entry.index].unload?.()
-        entry.reject(new Error('Chapter preload cancelled'))
+        entry.reject(preloadCancelled())
       } else {
         entry.state = 'ready'
         entry.src = src

@@ -50,6 +50,13 @@ class RuntimeDiagnostics {
     'layout_geometry',
     'layout_offsets',
     'layout_expand',
+    // Engine start-up marks. Without them the five `timing` records arrive as
+    // anonymous durations and the log cannot say which stage was slow.
+    'engine_page',
+    'engine_scripts',
+    'book_fetch',
+    'book_parse',
+    'view_open',
     'dispose_pending',
     'renderer_gone',
     'closing_jobs',
@@ -57,6 +64,10 @@ class RuntimeDiagnostics {
     'closing_window',
     'close_failed',
   };
+
+  /// Why a chapter failed, as classified by the engine. A closed set keeps the
+  /// log free of messages, paths and book content.
+  static const _reasons = {'font', 'document', 'chapter'};
 
   static void start(String version) {
     DetailedRuntimeLog.clear();
@@ -70,12 +81,15 @@ class RuntimeDiagnostics {
     record(RuntimeEvent.sessionStart);
   }
 
-  static void record(RuntimeEvent event, {String? state, int? durationMs}) {
+  static void record(RuntimeEvent event,
+      {String? state, int? durationMs, String? reason}) {
     if (!_clock.isRunning) return;
     final entry = <String, Object>{
       'elapsedMs': _clock.elapsedMilliseconds,
       'event': event.name,
       if (_states.contains(state)) 'state': state!,
+      // Only fixed failure classes; never a message, path or book content.
+      if (_reasons.contains(reason)) 'reason': reason!,
       if (durationMs != null && durationMs >= 0) 'durationMs': durationMs,
     };
     try {
