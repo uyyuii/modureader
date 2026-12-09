@@ -297,7 +297,6 @@ class _DictionarySettingsState extends State<DictionarySettings> {
           ],
         ),
       ]);
-  }
 
   /// Edit the `{query}` template used by the lookup sheet's open button.
   Future<void> _editExternalTemplate() async {
@@ -343,4 +342,5 @@ class _DictionarySettingsState extends State<DictionarySettings> {
   } finally {
     controller.dispose();
   }
+}
 }
