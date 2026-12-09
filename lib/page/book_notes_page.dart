@@ -38,7 +38,6 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
       fontSize: 24,
       fontWeight: FontWeight.bold,
       overflow: TextOverflow.ellipsis,
-      fontFamily: 'SourceHanSerif',
     );
     return FilledContainer(
       padding: const EdgeInsets.all(10.0),

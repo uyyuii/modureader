@@ -168,7 +168,6 @@ class _NotesPageState extends ConsumerState<NotesPage> {
     TextStyle titleStyle = const TextStyle(
       overflow: TextOverflow.ellipsis,
       fontSize: 18,
-      fontFamily: 'SourceHanSerif',
       fontWeight: FontWeight.bold,
     );
     TextStyle readingTimeStyle = const TextStyle(
