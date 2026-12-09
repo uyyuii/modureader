@@ -36,6 +36,7 @@ class _CustomCSSEditorState extends State<CustomCSSEditor> {
   Set<int> _active = {};
   bool _highlight = false;
   String _filterMode = '';
+  bool _regex = false;
   String _scope = 'all';
   late int _index;
   late bool _enabled;
@@ -90,6 +91,7 @@ class _CustomCSSEditorState extends State<CustomCSSEditor> {
     _patternController.text = profile.pattern;
     _highlight = profile.isHighlight;
     _filterMode = profile.filterMode;
+    _regex = profile.regex;
     _scope = profile.scope;
     _visual = profile.visual ?? const CssVisualStyle();
     _error = null;
@@ -115,6 +117,23 @@ class _CustomCSSEditorState extends State<CustomCSSEditor> {
               : 'Enter literal phrases of 1–512 characters'));
       return false;
     }
+    if (_filterMode.isNotEmpty && _regex) {
+      // A pattern is stored even while it is half-typed, so validate on save
+      // instead of letting a broken expression fail silently at render time.
+      for (final source in _patternController.text
+          .split('\n')
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)) {
+        try {
+          RegExp(source);
+        } catch (_) {
+          setState(() => _error = _text(
+              '正则表达式无效，请检查括号与转义。',
+              'Invalid regular expression. Check brackets and escapes.'));
+          return false;
+        }
+      }
+    }
     final css = _cssController.text;
     // Lightweight editing aid, not a security boundary or full CSS parser.
     final balanced = '{'.allMatches(css).length == '}'.allMatches(css).length;
@@ -131,6 +150,7 @@ class _CustomCSSEditorState extends State<CustomCSSEditor> {
       pattern:
           _highlight || _filterMode.isNotEmpty ? _patternController.text : '',
       filterMode: _filterMode,
+      regex: _filterMode.isNotEmpty && _regex,
       scope: _scope,
       visual: _visual);
 
@@ -551,6 +571,20 @@ class _CustomCSSEditorState extends State<CustomCSSEditor> {
                         _autoSave();
                       }),
         ]),
+        SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            value: _regex,
+            onChanged: _busy
+                ? null
+                : (value) {
+                    setState(() => _regex = value);
+                    _autoSave();
+                  },
+            title: Text(_text('按正则匹配', 'Match as regular expression')),
+            subtitle: Text(_text(
+                '每行一条 JavaScript 正则，可精确过滤章节标题、广告行等；关闭后按纯文字匹配。',
+                'One JavaScript regex per line. Turn off to match literal text.'))),
         TextField(
             key: const ValueKey('custom-filter-words'),
             controller: _patternController,
@@ -560,8 +594,11 @@ class _CustomCSSEditorState extends State<CustomCSSEditor> {
             enabled: !_busy,
             onChanged: (_) => _autoSave(),
             decoration: InputDecoration(
-                labelText:
-                    _text('每行一条匹配文字（非正则）', 'One literal phrase per line'),
+                labelText: _regex
+                    ? _text('每行一条正则（JavaScript，无需 / /）',
+                        'One regex per line (JavaScript, no / /)')
+                    : _text('每行一条匹配文字（非正则）',
+                        'One literal phrase per line'),
                 suffixIcon: SettingHelpButton(
                     description: Text(_text('仅改变显示，朗读跳过过滤内容；关闭后恢复原文。',
                         'Hide content and skip it in narration. Disable to restore the original.'))))),

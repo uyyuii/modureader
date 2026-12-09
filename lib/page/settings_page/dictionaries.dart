@@ -1,4 +1,6 @@
 import 'package:anx_reader/widgets/settings/setting_help_title.dart';
+import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/widgets/settings/settings_tile.dart';
 import 'package:anx_reader/utils/app_motion.dart';
 import 'package:anx_reader/l10n/modu_strings.dart';
 import 'package:anx_reader/service/dictionary/local_dictionary.dart';
@@ -280,5 +282,65 @@ class _DictionarySettingsState extends State<DictionarySettings> {
                       label: Text(ModuStrings.text(context, '删除', 'Delete'))),
                 ]),
               ])),
+        SettingsSection(
+          title: Text(ModuStrings.text(context, '外部词典', 'External dictionary')),
+          tiles: [
+            SettingsTile.navigation(
+              leading: const Icon(Icons.open_in_new),
+              title: Text(ModuStrings.text(
+                  context, '外部词典跳转地址', 'Dictionary app link')),
+              description: Text(Prefs().externalDictionaryTemplate.trim().isEmpty
+                  ? ModuStrings.text(context, '已关闭', 'Disabled')
+                  : Prefs().externalDictionaryTemplate),
+              onPressed: (context) => _editExternalTemplate(),
+            ),
+          ],
+        ),
       ]);
+  }
+
+  /// Edit the `{query}` template used by the lookup sheet's open button.
+  Future<void> _editExternalTemplate() async {
+  final controller =
+      TextEditingController(text: Prefs().externalDictionaryTemplate);
+  try {
+    await showDialog<void>(
+        animationStyle: AppMotion.style,
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+              title: Text(ModuStrings.text(
+                  dialogContext, '外部词典跳转地址', 'Dictionary app link')),
+              content: Column(mainAxisSize: MainAxisSize.min, children: [
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  maxLength: 512,
+                  decoration: InputDecoration(
+                      hintText: 'eudic://dict/{query}',
+                      labelText: ModuStrings.text(
+                          dialogContext, '使用 {query} 表示查询词',
+                          'Use {query} for the word')),
+                ),
+                Text(ModuStrings.text(dialogContext,
+                    '留空可关闭该按钮。常见取值：欧路 eudic://dict/{query}；Mdict mdict://{query}。',
+                    'Leave empty to hide the button. Eudic: eudic://dict/{query}; Mdict: mdict://{query}.')),
+              ]),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(dialogContext),
+                    child: Text(
+                        ModuStrings.text(dialogContext, '取消', 'Cancel'))),
+                TextButton(
+                    onPressed: () {
+                      Prefs().externalDictionaryTemplate = controller.text;
+                      Navigator.pop(dialogContext);
+                      if (mounted) setState(() {});
+                    },
+                    child:
+                        Text(ModuStrings.text(dialogContext, '保存', 'Save'))),
+              ],
+            ));
+  } finally {
+    controller.dispose();
+  }
 }

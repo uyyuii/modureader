@@ -43,6 +43,26 @@ class _ReadingSettingsState extends ConsumerState<ReadingSettings> {
         child: const ReaderTopActionsSettings(),
       ),
       SettingsSection(
+        title: Text(ModuStrings.text(context, 'TXT 导入', 'TXT import')),
+        tiles: [
+          SettingsTile.switchTile(
+            key: const ValueKey('reading-txt-smart-paragraphs'),
+            leading: const Icon(Icons.notes),
+            title: Text(ModuStrings.text(
+                context, '智能整理段落', 'Rebuild paragraphs')),
+            description: Text(ModuStrings.text(
+                context,
+                '合并 TXT 的硬换行，按空行划分段落；仅影响导入时的排版，不改动原文件。',
+                'Join hard-wrapped TXT lines and split on blank lines. Import-time only.')),
+            initialValue: Prefs().txtSmartParagraphs,
+            onToggle: (value) {
+              Prefs().txtSmartParagraphs = value;
+              setState(() {});
+            },
+          ),
+        ],
+      ),
+      SettingsSection(
         title: Text(ModuStrings.text(context, 'CSS 设置', 'CSS settings')),
         tiles: [
           SettingsTile.navigation(

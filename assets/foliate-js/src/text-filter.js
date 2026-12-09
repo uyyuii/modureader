@@ -31,7 +31,20 @@ export function applyTextFilters(doc, rules = []) {
     let hide = false
     for (const rule of rules) {
       if (rule.scope === 'title' && !title || rule.scope === 'body' && title) continue
+      const regex = rule.regex === true || rule.regex === 'true'
       for (const word of String(rule.pattern ?? '').slice(0,512).split(/\r?\n/).map(s=>s.trim()).filter(Boolean)) {
+        if (regex) {
+          let expression
+          try { expression = new RegExp(word, 'g') } catch { continue }
+          let match
+          while ((match = expression.exec(group.text)) !== null) {
+            // A zero-length match would spin forever; step past it instead.
+            if (!match[0].length) { expression.lastIndex++; continue }
+            if (rule.filterMode === 'paragraph') hide = true
+            ranges.push([match.index, match.index + match[0].length])
+          }
+          continue
+        }
         let at = 0
         while ((at = group.text.indexOf(word, at)) >= 0) {
           if (rule.filterMode === 'paragraph') hide = true

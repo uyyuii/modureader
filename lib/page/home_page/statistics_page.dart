@@ -8,6 +8,7 @@ import 'package:anx_reader/widgets/home_navigation_metrics.dart';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/models/reading_time_deletion.dart';
 import 'package:anx_reader/widgets/statistic/reading_history_book_link.dart';
+import 'package:anx_reader/widgets/statistic/reading_footprint_calendar.dart';
 import 'package:anx_reader/providers/statistic_data.dart';
 import 'package:anx_reader/utils/date/convert_seconds.dart';
 import 'package:anx_reader/utils/date/week_of_year.dart';
@@ -71,6 +72,7 @@ class _StatisticPageState extends State<StatisticPage> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   StatisticsDashboard(),
+                                  const ReadingFootprintCalendar(),
                                   const StatisticCard(),
                                 ],
                               ),
@@ -102,6 +104,7 @@ class _StatisticPageState extends State<StatisticPage> {
                                         CrossAxisAlignment.stretch,
                                     children: [
                                       StatisticsDashboard(),
+                                      ReadingFootprintCalendar(),
                                       StatisticCard(),
                                       SizedBox(height: 20),
                                       DateBooks(),

@@ -877,6 +877,29 @@ class Prefs extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Template for handing a word to an installed dictionary app.
+  ///
+  /// `{query}` is replaced with the URL-encoded selection. Any scheme works
+  /// (eudic://, mdict://, or a plain https link); an empty value hides the
+  /// button, which keeps the lookup sheet unchanged for users who never set it.
+  String get externalDictionaryTemplate =>
+      prefs.getString('externalDictionaryTemplate') ?? 'eudic://dict/{query}';
+
+  set externalDictionaryTemplate(String value) {
+    prefs.setString('externalDictionaryTemplate', value.trim());
+    notifyListeners();
+  }
+
+  /// TXT novels are usually hard-wrapped at a fixed column, so every visual
+  /// line would otherwise become its own paragraph. Joining those breaks is a
+  /// display-only transform: the imported file and the EPUB source stay intact.
+  bool get txtSmartParagraphs => prefs.getBool('txtSmartParagraphs') ?? true;
+
+  set txtSmartParagraphs(bool value) {
+    prefs.setBool('txtSmartParagraphs', value);
+    notifyListeners();
+  }
+
   bool get developerOptionsEnabled {
     return prefs.getBool("developerOptionsEnabled") ?? false;
   }

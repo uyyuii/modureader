@@ -6,21 +6,40 @@ List<TextRange> filteredTextRanges(String text, List<CustomCssProfile> rules) {
   for (final rule in rules) {
     // OCR has no reliable heading tags; title-only rules do not match it.
     if (!rule.isFilter || rule.scope == 'title') continue;
-    for (final word in rule.pattern
+    final spans = <(int, int)>[];
+    final sources = rule.pattern
         .split('\n')
         .map((s) => s.trim())
-        .where((s) => s.isNotEmpty)) {
-      var at = 0;
-      while ((at = text.indexOf(word, at)) >= 0) {
-        var start = at, end = at + word.length;
-        if (rule.filterMode == 'paragraph') {
-          start = at == 0 ? 0 : text.lastIndexOf('\n', at - 1) + 1;
-          final newline = text.indexOf('\n', end);
-          end = newline < 0 ? text.length : newline + 1;
+        .where((s) => s.isNotEmpty);
+    if (rule.regex) {
+      for (final source in sources) {
+        final RegExp expression;
+        try {
+          expression = RegExp(source);
+        } catch (_) {
+          continue; // A half-typed pattern must not break the whole chapter.
         }
-        ranges.add(TextRange(start: start, end: end));
-        at += word.length;
+        for (final match in expression.allMatches(text)) {
+          if (match.end > match.start) spans.add((match.start, match.end));
+        }
       }
+    } else {
+      for (final word in sources) {
+        var at = 0;
+        while ((at = text.indexOf(word, at)) >= 0) {
+          spans.add((at, at + word.length));
+          at += word.length;
+        }
+      }
+    }
+    for (final (spanStart, spanEnd) in spans) {
+      var start = spanStart, end = spanEnd;
+      if (rule.filterMode == 'paragraph') {
+        start = start == 0 ? 0 : text.lastIndexOf('\n', start - 1) + 1;
+        final newline = text.indexOf('\n', end);
+        end = newline < 0 ? text.length : newline + 1;
+      }
+      ranges.add(TextRange(start: start, end: end));
     }
   }
   ranges.sort((a, b) => a.start.compareTo(b.start));

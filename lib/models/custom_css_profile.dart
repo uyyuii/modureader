@@ -12,6 +12,7 @@ class CustomCssProfile {
       this.pattern = '',
       this.scope = 'all',
       this.filterMode = '',
+      this.regex = false,
       this.visual});
   final String name;
   String localizedName(Locale locale) {
@@ -30,6 +31,10 @@ class CustomCssProfile {
   final String pattern;
   final String scope;
   final String filterMode;
+
+  /// Filters match literal phrases by default. Regex mode keeps the same
+  /// reversible masking, but every line of [pattern] is a JavaScript regex.
+  final bool regex;
   bool get isFilter => filterMode.isNotEmpty;
   final CssVisualStyle? visual;
   String get compiledCss => compileCss();
@@ -52,6 +57,7 @@ class CustomCssProfile {
         'pattern': pattern,
         'scope': scope,
         if (isFilter) 'filterMode': filterMode,
+        if (isFilter && regex) 'regex': 'true',
         if (visual != null) 'visual': visual!.encode()
       };
 
@@ -67,6 +73,7 @@ class CustomCssProfile {
       filterMode: const ['text', 'paragraph'].contains(value['filterMode'])
           ? value['filterMode'] as String
           : '',
+      regex: value['regex'] == true || value['regex'] == 'true',
       scope: const ['all', 'title', 'body'].contains(value['scope'])
           ? value['scope'] as String
           : 'all',

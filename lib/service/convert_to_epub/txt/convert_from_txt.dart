@@ -117,6 +117,37 @@ List<Section> _fallbackChunking(String filename, String content) {
   return sections;
 }
 
+/// Join hard-wrapped visual lines back into real paragraphs.
+///
+/// Chinese TXT novels are commonly wrapped at a fixed column, so treating each
+/// line as a paragraph breaks indentation and justification. Only files that
+/// separate paragraphs with blank lines are merged; a file without blank lines
+/// is left untouched so it cannot collapse into a single paragraph.
+String mergeHardWrappedParagraphs(String body) {
+  final lines = body.split('\n');
+  if (!lines.any((line) => line.trim().isEmpty)) return body;
+  final paragraphs = <String>[];
+  var current = '';
+  for (final line in lines) {
+    final text = line.trim();
+    if (text.isEmpty) {
+      if (current.isNotEmpty) paragraphs.add(current);
+      current = '';
+      continue;
+    }
+    if (current.isEmpty) {
+      current = text;
+    } else {
+      // Latin text needs the word separator the wrap replaced; CJK does not.
+      final needsSpace = RegExp(r'[A-Za-z0-9,.;:!?]$').hasMatch(current) &&
+          RegExp(r'^[A-Za-z0-9]').hasMatch(text);
+      current += needsSpace ? ' $text' : text;
+    }
+  }
+  if (current.isNotEmpty) paragraphs.add(current);
+  return paragraphs.join('\n\n');
+}
+
 Future<File> convertFromTxt(File file) async {
   // Use path.basename to extract filename cross-platform (handles both / and \)
   var filename = path.basenameWithoutExtension(file.path);
@@ -165,6 +196,13 @@ Future<File> convertFromTxt(File file) async {
   }
 
   AnxLog.info('Convert: Starting EPUB creation...');
+  if (Prefs().txtSmartParagraphs) {
+    sections = [
+      for (final section in sections)
+        Section(section.title, mergeHardWrappedParagraphs(section.content),
+            section.level)
+    ];
+  }
   try {
     final epubFile = await createEpub(titleString, authorString, sections);
     AnxLog.info('Convert: EPUB created successfully at ${epubFile.path}');

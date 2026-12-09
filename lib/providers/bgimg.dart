@@ -14,6 +14,17 @@ part 'bgimg.g.dart';
 final bgimgTimestampProvider =
     StateProvider<int>((ref) => DateTime.now().millisecondsSinceEpoch);
 
+/// Built-in paper stocks, in display order. Files live in
+/// assets/images/bgimg/<name>.png with a `<name>_night.png` twin.
+const paperStockAssets = <String>[
+  'paper_ivory',
+  'paper_daolin',
+  'paper_kraft',
+  'paper_recycled',
+];
+
+const _paperStocks = paperStockAssets;
+
 @Riverpod(keepAlive: true)
 class Bgimg extends _$Bgimg {
   static const assetsImgPrefix = 'assets/images/bgimg/';
@@ -42,6 +53,15 @@ class Bgimg extends _$Bgimg {
           path: '${assetsImgPrefix}bg3.jpg',
           nightPath: '${assetsImgPrefix}bg4.jpg',
           alignment: BgimgAlignment.center),
+      // Paper stock: flat, low-contrast grains that read as paper rather than
+      // as a photograph. Each one ships with a night twin so a dark palette
+      // stays dark instead of being washed out by a light texture.
+      ..._paperStocks.map((name) => BgimgModel(
+            type: BgimgType.assets,
+            path: '$assetsImgPrefix$name.png',
+            nightPath: '${assetsImgPrefix}${name}_night.png',
+            alignment: BgimgAlignment.center,
+          )),
     ];
   }
 

@@ -1,4 +1,5 @@
 import 'package:anx_reader/utils/app_motion.dart';
+import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/modu_strings.dart';
 import 'package:anx_reader/page/settings_page/dictionaries.dart';
 import 'package:anx_reader/service/dictionary/local_dictionary.dart';
@@ -158,6 +159,32 @@ class _DictionaryLookupState extends State<DictionaryLookup> {
     }
   }
 
+  /// Hand the current query to an installed dictionary app (Eudic by default).
+  Future<void> _openExternal() async {
+    final template = Prefs().externalDictionaryTemplate.trim();
+    final word = input.text.trim();
+    if (template.isEmpty || word.isEmpty) return;
+    final Uri uri;
+    try {
+      uri = Uri.parse(template.replaceAll('{query}', Uri.encodeComponent(word)));
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+            content: Text(t('外部词典地址无效，请在设置中检查。',
+                'Invalid external dictionary address. Check the setting.'))));
+      }
+      return;
+    }
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {/* Fall through to the message below. */}
+    if (mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+          content: Text(t('未找到可打开该链接的词典应用。',
+              'No installed dictionary app can open this link.'))));
+    }
+  }
+
   Future<void> _copy(DictionaryEntry entry) async {
     final text = [
       entry.word,
@@ -204,6 +231,12 @@ class _DictionaryLookupState extends State<DictionaryLookup> {
                 tooltip:
                     ModuStrings.text(context, '管理字典', 'Manage dictionaries'),
                 icon: const Icon(Icons.settings_outlined)),
+            if (Prefs().externalDictionaryTemplate.trim().isNotEmpty)
+              IconButton(
+                  onPressed: _openExternal,
+                  tooltip: ModuStrings.text(
+                      context, '在外部词典中打开', 'Open in dictionary app'),
+                  icon: const Icon(Icons.open_in_new)),
             IconButton(
                 onPressed: () => Navigator.of(context).pop(),
                 tooltip: ModuStrings.text(context, '关闭', 'Close'),
