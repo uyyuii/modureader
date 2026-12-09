@@ -22,6 +22,7 @@ import 'package:anx_reader/service/book_player/book_player_server.dart';
 import 'package:anx_reader/service/book_player/reader_font_response.dart';
 import 'package:anx_reader/service/book_player/reading_appearance.dart';
 import 'package:anx_reader/service/font.dart';
+import 'package:anx_reader/service/installed_fonts.dart';
 import 'package:anx_reader/utils/font_parser.dart';
 import 'package:anx_reader/utils/get_path/get_base_path.dart';
 import 'package:anx_reader/widgets/icon_and_text.dart';
@@ -427,12 +428,9 @@ class StyleWidgetState extends State<StyleWidget> {
         path: 'system',
       ),
     ];
-    final files = fontDir
-        .listSync()
-        .whereType<File>()
-        .where((file) =>
-            RegExp(r'\.(ttf|otf)$', caseSensitive: false).hasMatch(file.path))
-        .toList();
+    // 与 font_list.dart 共用同一份排序后的字体文件列表，
+    // 避免两处 customFont$i 的索引指向不同文件。
+    final files = installedFontFiles(fontDir);
     for (int i = 0; i < files.length; i++) {
       final element = files[i];
       fontList.add(FontModel(

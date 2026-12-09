@@ -134,7 +134,6 @@ class DateBooks extends ConsumerStatefulWidget {
 class _DateBooksState extends ConsumerState<DateBooks> {
   final TextStyle titleStyle = const TextStyle(
     fontSize: 30,
-    fontFamily: 'SourceHanSerif',
     fontWeight: FontWeight.bold,
     overflow: TextOverflow.ellipsis,
   );
@@ -303,7 +302,6 @@ class BookStatisticItem extends StatelessWidget {
   final int readingTime;
   final TextStyle bookTitleStyle = const TextStyle(
     fontSize: 20,
-    fontFamily: 'SourceHanSerif',
     fontWeight: FontWeight.bold,
     overflow: TextOverflow.ellipsis,
   );

@@ -41,6 +41,11 @@ class FontList extends _$FontList {
         continue;
       }
 
+      // 注册的 family 名就是文件名（font.path），分享卡片
+      // (excerpt_share_card.dart) 用 `fontFamily: font.litePath` 直接引用它；
+      // 改成 font.name 会让分享卡片的字体失效。
+      // 注意：这里是全量加载，打开分享面板时会把字体目录下所有字体读入引擎，
+      // 字体较多时会白占内存，后续可改成按需加载。
       final fontLoader = FontLoader(font.path);
       final fontData =
           await File(getFontDir().path + Platform.pathSeparator + font.path)

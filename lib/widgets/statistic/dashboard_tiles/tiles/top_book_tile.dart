@@ -52,7 +52,6 @@ class TopBookTile extends StatisticsDashboardTileBase {
 
         final TextStyle bookTitleStyle = const TextStyle(
           fontSize: 20,
-          fontFamily: 'SourceHanSerif',
           fontWeight: FontWeight.bold,
           overflow: TextOverflow.ellipsis,
         );
