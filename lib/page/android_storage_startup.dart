@@ -1,96 +1,91 @@
-import 'package:anx_reader/utils/app_motion.dart';
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:anx_reader/l10n/app_language.dart';
-import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/l10n/modu_strings.dart';
 
-import 'package:anx_reader/service/feedback/crash_journal.dart';
+/// First frame shown while storage, the database and the audio service finish
+/// starting. It replaces the old two-runApp bootstrap: the window now paints a
+/// themed surface with the app mark instead of a blank one.
+class StartupSplash extends StatelessWidget {
+  const StartupSplash({
+    super.key,
+    required this.running,
+    required this.error,
+    required this.onRetry,
+  });
 
-/// Do not expose the library or start sync until storage is ready.
-class AndroidStorageStartup extends StatefulWidget {
-  const AndroidStorageStartup({super.key, required this.start});
-  final Future<void> Function() start;
+  final bool running;
+  final Object? error;
+  final Future<void> Function() onRetry;
 
-  @override
-  State<AndroidStorageStartup> createState() => _AndroidStorageStartupState();
-}
-
-class _AndroidStorageStartupState extends State<AndroidStorageStartup> {
-  bool? _storageError;
-  bool _running = false;
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_start());
-  }
-
-  Future<void> _start() async {
-    if (_running) return;
-    setState(() {
-      _running = true;
-      _storageError = null;
-    });
-    try {
-      await widget.start();
-    } catch (error, stack) {
-      CrashJournal.recordError(error, stack);
-      if (mounted) {
-        setState(() {
-          _running = false;
-          _storageError = error is FileSystemException;
-        });
-      }
+  String _message(BuildContext context) {
+    if (error == null) {
+      return ModuStrings.text(context, '正在启动…', 'Starting…');
     }
+    if (error is FileSystemException) {
+      return ModuStrings.text(
+        context,
+        '存储读写或数据迁移未完成。请检查可用空间和存储权限后重试。',
+        'Storage access or data migration did not complete. Check free space and storage permissions, then retry.',
+      );
+    }
+    return ModuStrings.text(
+      context,
+      '应用数据准备失败，请重试；若持续失败，请保留数据并反馈问题。',
+      'App data preparation failed. Retry; if the problem persists, keep your data and report the issue.',
+    );
   }
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-        debugShowCheckedModeBanner: false,
-        // Preferences are unavailable until storage preparation finishes.
-        // Use the system locale here without accessing the preferences store.
-        localeListResolutionCallback: resolveAppLocale,
-        supportedLocales: L10n.supportedLocales,
-        localizationsDelegates: L10n.localizationsDelegates,
-        home: Builder(
-            builder: (context) => Scaffold(
-                    body: SafeArea(
-                        child: Center(
-                            child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    if (_running)
-                      const EinkStaticIndicator(
-                          child: CircularProgressIndicator()),
-                    const SizedBox(height: 20),
-                    Text(
-                        _storageError == null
-                            ? ModuStrings.text(
-                                context, "正在迁移应用数据…", "Moving app data…")
-                            : _storageError!
-                                ? ModuStrings.text(
-                                    context,
-                                    '存储读写或迁移未完成。请检查可用空间和存储权限后重试。',
-                                    'Storage access or migration did not complete. Check free space and storage permissions, then retry.')
-                                : ModuStrings.text(
-                                    context,
-                                    '应用数据准备失败，请重试；若持续失败，请保留数据并反馈问题。',
-                                    'App data preparation failed. Retry; if the problem persists, keep your data and report the issue.'),
-                        textAlign: TextAlign.center),
-                    const SizedBox(height: 12),
-                    Text(
-                        ModuStrings.text(context, "迁移完成前请勿卸载应用或移动文件。",
-                            "Keep the app installed and leave its files in place until migration finishes."),
-                        textAlign: TextAlign.center),
-                    if (!_running)
-                      TextButton(
-                          onPressed: _start,
-                          child:
-                              Text(ModuStrings.text(context, '重试', 'Retry'))),
-                  ]),
-                ))))),
-      );
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Image.asset(
+                  'assets/icon/launch_logo.webp',
+                  width: 88,
+                  height: 88,
+                  gaplessPlayback: true,
+                  filterQuality: FilterQuality.low,
+                ),
+                const SizedBox(height: 24),
+                if (running)
+                  const SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2.4),
+                  ),
+                if (running) const SizedBox(height: 16),
+                Text(
+                  _message(context),
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyMedium,
+                ),
+                if (error != null) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    ModuStrings.text(context, '启动失败前请勿卸载应用或移动文件。',
+                        'Keep the app installed and leave its files in place.'),
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: () => onRetry(),
+                    child: Text(ModuStrings.text(context, '重试', 'Retry')),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

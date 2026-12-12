@@ -72,6 +72,9 @@ MigrationCheckResult? _migrationCheckResult;
 
 Future<void> main(List<String> arguments) async {
   ModuWidgetsBinding();
+  // Start the cold-start clock on the first statement: every later stage is
+  // reported relative to this point, so a slow launch can be attributed.
+  RuntimeDiagnostics.start('unknown');
   // Shelf covers are decoded at a handful of quantized widths (96..600), so a
   // modestly larger cache keeps a long scrolling session from constantly
   // evicting and re-decoding the same covers. Defaults are 100MB / 1000 images.
@@ -108,12 +111,6 @@ Future<void> main(List<String> arguments) async {
   for (final value in arguments) {
     readingLinkInbox.add(value);
   }
-  String diagnosticVersion = 'unknown';
-  try {
-    diagnosticVersion = await getAppVersion();
-  } catch (_) {}
-  RuntimeDiagnostics.start(diagnosticVersion);
-  await CrashJournal.initialize(version: diagnosticVersion);
   // Record startup failures too; AnxError later installs the normal handlers
   // with the same journal calls once ordinary logging is initialized.
   FlutterError.onError = (details) {
@@ -167,7 +164,9 @@ Future<void> main(List<String> arguments) async {
       await prefs.setBool('storageMigrationSucceeded', committed);
     }
   }
-  if (LinkedBooks.supported) {
+  // On Android this runs behind the first frame, inside _prepareCore(); the
+  // shelf only needs linked books once it actually paints.
+  if (LinkedBooks.supported && !AnxPlatform.isAndroid) {
     try {
       await LinkedBooks.restore();
     } catch (_) {
@@ -179,10 +178,6 @@ Future<void> main(List<String> arguments) async {
   Prefs().addListener(() {
     AppMotion.platformDisabled = Prefs().eInkMotionDisabled;
   });
-  await AppBrightness.instance.initialize(Prefs().prefs);
-  await applyBundledModelDefaults(Prefs().prefs);
-  Prefs().addListener(applyVectorizationQueueSettings);
-  applyVectorizationQueueSettings();
   HttpOverrides.global = AnxHttpProxyOverrides();
 
   // Initialize desktop window with validated position
@@ -197,54 +192,107 @@ Future<void> main(List<String> arguments) async {
   }
 
   if (AnxPlatform.isAndroid) {
-    // Storage bootstrap does not use providers; _startConfiguredApp adds scope.
-    // ignore: missing_provider_scope
-    runApp(
-      AndroidStorageStartup(
-        start: () async {
-          await prepareAndroidStorage();
-          await _startConfiguredApp();
-        },
-      ),
-    );
+    // Draw the first frame as soon as preferences are readable, then finish
+    // storage, database, plugins and audio behind a branded startup screen.
+    // Previously this path ran every one of those before its second runApp,
+    // which is what made the window sit on a blank surface for seconds.
+    runApp(const ProviderScope(child: MyApp(bootOnStart: true)));
     return;
   }
   await _startConfiguredApp();
 }
 
-Future<void> _startConfiguredApp() async {
-  // If no migration needed, initialize paths normally
-  if (!_needsMigration) {
-    await initBasePath();
-    await AnxLog.init();
-    AnxError.init();
-    await DBHelper().initDB();
+bool _diagnosticsReady = false;
+
+/// Version and crash journal both come from platform channels; run them once,
+/// as early as the current boot path allows, and never twice.
+Future<void> _initDiagnostics() async {
+  if (_diagnosticsReady) return;
+  _diagnosticsReady = true;
+  String version = 'unknown';
+  try {
+    version = await getAppVersion();
+  } catch (_) {}
+  RuntimeDiagnostics.setVersion(version);
+  await CrashJournal.initialize(version: version);
+}
+
+/// Everything the first frame or the very next tap needs: path helpers, the
+/// log, error handling and the database. Kept short on purpose — each awaited
+/// call here delays the shelf.
+Future<void> _prepareCore() async {
+  await _initDiagnostics();
+  RuntimeDiagnostics.record(RuntimeEvent.lifecycle, state: 'boot_links');
+  if (LinkedBooks.supported) {
     try {
-      await PluginHost.instance.initialize();
-    } catch (error) {
-      // A broken plugin must never prevent the app from opening.
-      AnxLog.severe('Plugin host initialization failed: $error');
+      await LinkedBooks.restore();
+    } catch (_) {
+      // Unavailable providers must not prevent opening the local library.
+      debugPrint('Unable to restore linked-book access');
     }
   }
-
+  RuntimeDiagnostics.record(RuntimeEvent.lifecycle, state: 'boot_paths');
+  await initBasePath();
+  await AnxLog.init();
+  AnxError.init();
+  RuntimeDiagnostics.record(RuntimeEvent.lifecycle, state: 'boot_database');
+  await DBHelper().initDB();
+  // The reader URL needs the local server, and it is cheap (a loopback bind).
+  RuntimeDiagnostics.record(RuntimeEvent.lifecycle, state: 'boot_server');
   Server().start();
+}
 
-  audioHandler = await AudioService.init(
-    builder: () => TtsHandler(),
-    config: const AudioServiceConfig(
-      androidNotificationChannelId: 'com.modu.reader.tts.channel.audio',
-      androidNotificationChannelName: 'Modu TTS',
-      androidNotificationOngoing: false,
-      androidNotificationIcon: 'drawable/ic_stat_read_aloud',
-      // Keep the media service resumable from the lock screen after a pause.
-      // Explicit stop/end-of-book still changes processingState to idle.
-      androidStopForegroundOnPause: false,
-    ),
-  );
-
+/// Work that no first-frame widget is waiting for: brightness, bundled-model
+/// defaults, plugins and the TTS audio service.
+Future<void> _prepareOptional() async {
+  RuntimeDiagnostics.record(RuntimeEvent.lifecycle, state: 'boot_settings');
+  await AppBrightness.instance.initialize(Prefs().prefs);
+  await applyBundledModelDefaults(Prefs().prefs);
+  Prefs().addListener(applyVectorizationQueueSettings);
+  applyVectorizationQueueSettings();
+  RuntimeDiagnostics.record(RuntimeEvent.lifecycle, state: 'boot_plugins');
+  try {
+    await PluginHost.instance.initialize();
+  } catch (error) {
+    // A broken plugin must never prevent the app from opening.
+    AnxLog.severe('Plugin host initialization failed: $error');
+  }
+  RuntimeDiagnostics.record(RuntimeEvent.lifecycle, state: 'boot_audio');
+  try {
+    audioHandler = await AudioService.init(
+      builder: () => TtsHandler(),
+      config: const AudioServiceConfig(
+        androidNotificationChannelId: 'com.modu.reader.tts.channel.audio',
+        androidNotificationChannelName: 'Modu TTS',
+        androidNotificationOngoing: false,
+        androidNotificationIcon: 'drawable/ic_stat_read_aloud',
+        // Keep the media service resumable from the lock screen after a pause.
+        // Explicit stop/end-of-book still changes processingState to idle.
+        androidStopForegroundOnPause: false,
+      ),
+    );
+  } catch (error) {
+    // Keep the shelf usable; TTS falls back to a silent handler.
+    AnxLog.severe('Audio service initialization failed: $error');
+    audioHandler = _SilentAudioHandler();
+  }
   if (MediaDiagnostics.enabled && AnxPlatform.isAndroid) {
     unawaited(MediaDiagnostics.start(audioHandler));
   }
+}
+
+/// Placeholder used when the media service cannot start, so the 39 TTS call
+/// sites keep working instead of throwing LateInitializationError.
+class _SilentAudioHandler extends BaseAudioHandler {}
+
+Future<void> _startConfiguredApp() async {
+  // Diagnostics are not tied to storage, so the migration branch needs them too.
+  await _initDiagnostics();
+  // If no migration needed, initialize paths normally
+  if (!_needsMigration) {
+    await _prepareCore();
+  }
+  await _prepareOptional();
 
   SmartDialog.config.custom = SmartConfigCustom(
     maskColor: Colors.black.withAlpha(35),
@@ -252,13 +300,18 @@ Future<void> _startConfiguredApp() async {
     animationType: SmartAnimationType.centerFade_otherSlide,
   );
 
+  RuntimeDiagnostics.record(RuntimeEvent.lifecycle, state: 'boot_ui');
   runApp(const ProviderScope(child: MyApp()));
   if (!_needsMigration) unawaited(DBHelper().repairLegacyBookCovers());
   if (!_needsMigration) unawaited(CoverOptimizer.runOnce());
 }
 
 class MyApp extends ConsumerStatefulWidget {
-  const MyApp({super.key});
+  const MyApp({super.key, this.bootOnStart = false});
+
+  /// Android starts with only preferences loaded and finishes storage, the
+  /// database and the media service after the first frame.
+  final bool bootOnStart;
 
   @override
   ConsumerState<ConsumerStatefulWidget> createState() => _MyAppState();
@@ -269,6 +322,45 @@ class _MyAppState extends ConsumerState<MyApp>
   bool _closingWindow = false;
   Timer? _themeScheduleTimer;
   ThemeMode? _lastScheduledTheme;
+
+  late bool _bootReady = !widget.bootOnStart;
+  bool _booting = false;
+  Object? _bootError;
+
+  /// Runs behind the startup screen. The first frame is already on screen, so
+  /// this sequence only delays the shelf, not the window.
+  Future<void> _boot() async {
+    if (_booting || _bootReady) return;
+    setState(() {
+      _booting = true;
+      _bootError = null;
+    });
+    try {
+      RuntimeDiagnostics.record(RuntimeEvent.lifecycle, state: 'boot_storage');
+      await prepareAndroidStorage();
+      await _prepareCore();
+      if (!mounted) return;
+      // The shelf can paint now; audio, plugins and model defaults keep going
+      // without holding the window on the startup screen.
+      setState(() {
+        _bootReady = true;
+        _booting = false;
+      });
+      unawaited(_prepareOptional().catchError(
+        (Object error, StackTrace stack) =>
+            CrashJournal.recordError(error, stack),
+      ));
+      unawaited(DBHelper().repairLegacyBookCovers());
+      unawaited(CoverOptimizer.runOnce());
+    } catch (error, stack) {
+      CrashJournal.recordError(error, stack);
+      if (!mounted) return;
+      setState(() {
+        _booting = false;
+        _bootError = error;
+      });
+    }
+  }
 
   void _checkThemeSchedule() {
     final prefs = Prefs();
@@ -339,6 +431,13 @@ class _MyAppState extends ConsumerState<MyApp>
         );
       },
     );
+    if (widget.bootOnStart) {
+      // Paint the startup screen first; storage and the database follow on the
+      // next frame instead of keeping the window blank.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_boot());
+      });
+    }
   }
 
   @override
@@ -538,11 +637,17 @@ class _MyAppState extends ConsumerState<MyApp>
             themeMode: prefsNotifier.themeMode,
             theme: colorSchema(prefsNotifier, context, Brightness.light),
             darkTheme: colorSchema(prefsNotifier, context, Brightness.dark),
-            home: _needsMigration
-                ? _MigrationWrapper(
-                    migrationCheckResult: _migrationCheckResult!,
+            home: !_bootReady
+                ? StartupSplash(
+                    running: _booting,
+                    error: _bootError,
+                    onRetry: _boot,
                   )
-                : const HomePage(),
+                : _needsMigration
+                    ? _MigrationWrapper(
+                        migrationCheckResult: _migrationCheckResult!,
+                      )
+                    : const HomePage(),
           );
         },
       ),

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Matches the launcher icon background so the native splash, the Flutter
+         startup screen and the app surface read as one continuous surface. -->
+    <color name="launch_background_color">#FBFBF3</color>
+</resources>

@@ -63,6 +63,18 @@ class RuntimeDiagnostics {
     'closing_readers',
     'closing_window',
     'close_failed',
+    // Cold-start marks. `start()` runs on the first Dart statement so the
+    // elapsed time of every later stage is comparable across launches.
+    'boot_prefs',
+    'boot_storage',
+    'boot_paths',
+    'boot_database',
+    'boot_links',
+    'boot_settings',
+    'boot_server',
+    'boot_plugins',
+    'boot_audio',
+    'boot_ui',
   };
 
   /// Why a chapter failed, as classified by the engine. A closed set keeps the
@@ -70,15 +82,27 @@ class RuntimeDiagnostics {
   static const _reasons = {'font', 'document', 'chapter'};
 
   static void start(String version) {
+    if (_clock.isRunning) {
+      // Already timing from the first statement of main(); never reset, or the
+      // cold-start stages measured before the version was known are lost.
+      setVersion(version);
+      return;
+    }
     DetailedRuntimeLog.clear();
     _events.clear();
     _clock
       ..reset()
       ..start();
+    setVersion(version);
+    record(RuntimeEvent.sessionStart);
+  }
+
+  /// The version arrives from a platform channel tens of milliseconds after
+  /// `start()`; recording it later must not clear the events collected so far.
+  static void setVersion(String version) {
     _version = RegExp(r'^[a-zA-Z0-9.+-]{1,60}$').hasMatch(version)
         ? version
         : 'unknown';
-    record(RuntimeEvent.sessionStart);
   }
 
   static void record(RuntimeEvent event,
