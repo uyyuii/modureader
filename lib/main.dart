@@ -288,9 +288,12 @@ class _SilentAudioHandler extends BaseAudioHandler {}
 Future<void> _startConfiguredApp() async {
   // Diagnostics are not tied to storage, so the migration branch needs them too.
   await _initDiagnostics();
-  // If no migration needed, initialize paths normally
+  // If no migration needed, initialize paths normally. The migration path has
+  // no data root yet, but the reader server can still bind its loopback port.
   if (!_needsMigration) {
     await _prepareCore();
+  } else {
+    Server().start();
   }
   await _prepareOptional();
 
