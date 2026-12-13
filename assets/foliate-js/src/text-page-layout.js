@@ -78,20 +78,25 @@ export function preparePageRuns(doc) {
 export function resetPageAlignment(doc) {
   invalidateScrollLines(doc)
   for (const [el, value, priority] of spacingStyles.get(doc) ?? []) {
+    if (!el?.style) continue
     if (value) el.style.setProperty('line-height', value, priority)
     else el.style.removeProperty('line-height')
   }
   spacingStyles.delete(doc)
   const state = documents.get(doc)
   if (!state) return
-  for (const run of state.runs)
+  for (const run of state.runs) {
+    if (!run?.style) continue
     if (run.style.top !== '0px' || run.style.getPropertyPriority('top') !== 'important')
       run.style.setProperty('top', '0px', 'important')
-  for (const [el, styles] of state.noteStyles)
+  }
+  for (const [el, styles] of state.noteStyles) {
+    if (!el?.style) continue
     for (const [name, value, priority] of styles) {
       if (value) el.style.setProperty(name, value, priority)
       else el.style.removeProperty(name)
     }
+  }
 }
 
 export function fittedLineHeight(requested, glyphHeight, viewport) {
@@ -149,6 +154,7 @@ export function fitTextLineSpacing(doc, viewport = 0) {
   for (const [el, { height, requested }] of blocks) {
     const fitted = fittedLineHeight(requested, height, viewport)
     if (Number.isFinite(requested) && Math.abs(fitted - requested) < .01) continue
+    if (!el?.style) continue
     originals.push([el, el.style.getPropertyValue('line-height'), el.style.getPropertyPriority('line-height')])
     el.style.setProperty('line-height', `${fitted}px`, 'important')
   }
@@ -261,12 +267,14 @@ export function alignPaginatedText(doc, { height, topMargin, bottomMargin, colum
     const offsets = pageLineOffsets(rows, top, height - bottomMargin, !next || endsBeforeMedia)
     if (!offsets) continue
     for (const { el, r, oldTop } of page.notes) {
+      if (!el?.style) continue
       const distances = rows.map(row => Math.abs((row.top + row.bottom) / 2 - (r.top + r.bottom) / 2))
       const nearest = distances.indexOf(Math.min(...distances))
       el.style.setProperty('position', 'relative', 'important')
       el.style.setProperty('top', `${oldTop + offsets[nearest]}px`, 'important')
     }
     rows.forEach((row, i) => row.runs.forEach(({ el }) => {
+      if (!el?.style) return
       const top = `${offsets[i]}px`
       if (el.style.top !== top || el.style.getPropertyPriority('top') !== 'important')
         el.style.setProperty('top', top, 'important')

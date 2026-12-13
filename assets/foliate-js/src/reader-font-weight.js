@@ -110,7 +110,7 @@ export function prepareReaderFontWeight(doc, styles) {
   }
   if (!String(styles).includes(marker)) {
     for (const [el, { value, priority }] of savedWeights.get(doc) ?? []) {
-      el.style.setProperty('font-weight', value, priority);
+      el?.style?.setProperty('font-weight', value, priority);
     }
     savedWeights.delete(doc);
     return;

@@ -9,6 +9,7 @@ export function applyTextFilters(doc, rules = []) {
     for (const run of runs.slice(1)) run.remove()
   }
   for (const [el, value, priority] of previous?.hidden ?? []) {
+    if (!el?.style) continue
     if (value) el.style.setProperty('display', value, priority)
     else el.style.removeProperty('display')
   }
@@ -53,6 +54,7 @@ export function applyTextFilters(doc, rules = []) {
       }
     }
     if (hide) {
+      if (!owner?.style) continue
       state.hidden.push([owner, owner.style.getPropertyValue('display'), owner.style.getPropertyPriority('display')])
       owner.style.setProperty('display','none','important')
       continue
@@ -67,7 +69,7 @@ export function applyTextFilters(doc, rules = []) {
         const run = doc.createElementNS('http://www.w3.org/1999/xhtml', 'span'); run.__moduTextFilter = true
         run.setAttribute('data-modu-text-filter',''); run.append(text)
         if (matches.some(([a,b])=>a<=edges[i]&&b>edges[i])) {
-          run.style.setProperty('display','none','important')
+          run.style?.setProperty('display','none','important')
         }
         runs.push(run);fragment.append(run)
       }

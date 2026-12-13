@@ -11,6 +11,7 @@ const FONT_SOFT_DEADLINE_MS = 450;
 export function clearReaderFontFallback(doc) {
   waits.delete(doc);
   for (const [el, original] of fallbacks.get(doc) ?? []) {
+    if (!el?.style) continue;
     if (original.value) el.style.setProperty('font-family', original.value, original.priority);
     else el.style.removeProperty('font-family');
   }
@@ -40,6 +41,7 @@ const publisherFontSizes = new WeakMap();
 export function applyPublisherFontScale(doc, styles) {
   const previous = publisherFontSizes.get(doc);
   for (const { el, value, priority, hadStyle } of previous ?? []) {
+    if (!el?.style) continue;
     if (value) el.style.setProperty('font-size', value, priority);
     else el.style.removeProperty('font-size');
     if (!hadStyle && !el.style.length) el.removeAttribute('style');
@@ -60,6 +62,7 @@ export function applyPublisherFontScale(doc, styles) {
   const sizes = [];
   // Measure all original sizes before writing, so relative sizes scale once.
   for (const el of elements) {
+    if (!el?.style) continue;
     const size = parseFloat(doc.defaultView.getComputedStyle(el).fontSize);
     if (!Number.isFinite(size)) continue;
     sizes.push({
@@ -70,7 +73,7 @@ export function applyPublisherFontScale(doc, styles) {
   }
   publisherFontSizes.set(doc, sizes);
   for (const { el, size } of sizes)
-    el.style.setProperty('font-size', `${size * scale}px`, 'important');
+    el.style?.setProperty('font-size', `${size * scale}px`, 'important');
 }
 
 export async function waitForReaderFonts(doc, signal) {

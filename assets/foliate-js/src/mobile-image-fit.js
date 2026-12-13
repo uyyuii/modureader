@@ -2,14 +2,17 @@ const originals = new WeakMap();
 const properties = ['width', 'height', 'min-width', 'min-height', 'max-width',
   'max-height', 'object-fit', 'box-sizing', 'break-inside', 'page-break-inside', 'overflow'];
 const remember = el => {
+  if (!el?.style) return;
   if (!originals.has(el)) originals.set(el, properties.map(name =>
     [name, el.style.getPropertyValue(name), el.style.getPropertyPriority(name)]));
 };
 const restore = el => {
+  if (!el?.style) return;
   for (const [name, value, priority] of originals.get(el) ?? [])
     value ? el.style.setProperty(name, value, priority) : el.style.removeProperty(name);
 };
 const set = (el, values) => {
+  if (!el?.style) return;
   for (const [name, value] of Object.entries(values)) el.style.setProperty(name, value, 'important');
 };
 const positive = (n, fallback) => Number.isFinite(n) && n > 0 ? n : fallback;
@@ -82,7 +85,9 @@ export function fitMobileImages(doc, layout, vertical = false) {
 
 // The image keeps its own hit area so taps in the letterbox still reach the page.
 export function fitStandaloneCover(image, { width, height }) {
-  const body = image.ownerDocument.body;
+  const body = image?.ownerDocument?.body;
+  // An SVG cover frame has no body to size; leave it to the image rules.
+  if (!body) return;
   const svg = image.localName === 'svg';
   let w = image.naturalWidth, h = image.naturalHeight;
   if (svg) {

@@ -48,6 +48,20 @@
   }
   window.addEventListener('error', scriptError);
 
+  // Chapter/DOM failures are reported as a bare message by the native console
+  // bridge, which hides where they came from. Log the stack of every uncaught
+  // engine error so exported logs point at the exact module and line.
+  window.addEventListener('error', function (event) {
+    var error = event && event.error;
+    if (!error) return;
+    console.error('ModuJSError ' + (error.stack || error.message || error));
+  });
+  window.addEventListener('unhandledrejection', function (event) {
+    var reason = event && event.reason;
+    if (!reason) return;
+    console.error('ModuJSPromise ' + (reason.stack || reason.message || reason));
+  });
+
   function load(src, module) {
     return new Promise(function (resolve, reject) {
       var script = document.createElement('script');

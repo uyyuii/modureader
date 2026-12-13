@@ -58,6 +58,7 @@ export function applyFootnoteTypography(doc, sourceFontSize) {
   // each text container, so nested .8em / small / px rules cannot shrink again.
   // Only font size changes: italics, bold, font family and links are preserved.
   for (const node of [doc.documentElement, doc.body, ...doc.body.querySelectorAll('*')]) {
+    if (!node?.style) continue;
     if (node.closest('svg, math, img, canvas, video, script, style')) continue;
     const relative = node.closest('rt, rp') ? .6 : node.closest('sup, sub') ? .75 : 1;
     node.style.setProperty('font-size', `${size * relative}px`, 'important');

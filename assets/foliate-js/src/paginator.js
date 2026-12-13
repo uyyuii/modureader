@@ -211,7 +211,14 @@ const makeMarginals = (length, part) => Array.from({ length }, () => {
 })
 
 const setStylesImportant = (el, styles) => {
-  const { style } = el
+  const { style } = el ?? {}
+  // A parser-error page or a non-namespaced XML chapter has no CSSOM: its
+  // elements expose no `style`, and one missing object used to reject the whole
+  // chapter. Skip layout styling instead of failing the book.
+  if (!style?.setProperty) {
+    console.warn(`ModuStyleSkip ${el?.localName ?? typeof el}`)
+    return
+  }
   for (const [k, v] of Object.entries(styles)) style.setProperty(k, v, 'important')
 }
 
@@ -305,6 +312,23 @@ class View {
           // Ignore the initial blank iframe event, not the requested chapter.
           if (doc?.URL === 'about:blank' && src !== 'about:blank') return
           if (!doc?.body) throw documentError()
+          // Errors raised inside the chapter frame (publisher scripts when
+          // scripts are allowed, or engine code running against that DOM) never
+          // reach the host window, so the exported log lost their stack.
+          try {
+            const win = doc.defaultView
+            if (win && !win.__moduErrorHook) {
+              win.__moduErrorHook = true
+              win.addEventListener('error', event => {
+                const error = event.error
+                if (error) console.error(`ModuFrameJSError ${error.stack || error.message || error}`)
+              })
+              win.addEventListener('unhandledrejection', event => {
+                const reason = event.reason
+                if (reason) console.error(`ModuFrameJSPromise ${reason.stack || reason.message || reason}`)
+              })
+            }
+          } catch { /* Error reporting must never block a chapter. */ }
           processing = true
           timing('chapter_document', started)
           const preparing = Date.now()
@@ -375,6 +399,11 @@ class View {
 
           finish()
         } catch (error) {
+          // The native console bridge only forwards the message, so a chapter
+          // failure was indistinguishable from cosmetic noise. Keep the stack.
+          if (error?.name !== 'AbortError') {
+            console.error(`ModuChapterError ${error?.stack ?? error}`)
+          }
           finish(error)
         }
       }
@@ -418,7 +447,7 @@ class View {
     const styling = Date.now()
     const vertical = this.#vertical
     const doc = this.document
-    if (!doc) return
+    if (!doc?.documentElement) return
     setStylesImportant(doc.documentElement, {
       'box-sizing': 'border-box',
       'padding': vertical ? `${gap}px 0` : `0 ${gap}px`,
@@ -447,6 +476,7 @@ class View {
     this.#size = width
 
     const doc = this.document
+    if (!doc?.documentElement || !doc.body) return
 
     const css = doc.defaultView?.CSS
     this.#nativeVerticalColumns = vertical && (css?.supports('-webkit-column-axis', 'horizontal') ||
@@ -511,6 +541,7 @@ class View {
     const inset = topMargin + bottomMargin
     const vertical = this.#vertical
     const doc = this.document
+    if (!doc?.body) return
     for (const el of doc.body.querySelectorAll('img, svg, video')) {
       // preserve max size if they are already set
       const { maxHeight, maxWidth } = doc.defaultView.getComputedStyle(el)
@@ -2072,7 +2103,7 @@ export class Paginator extends HTMLElement {
           console.warn(`Reader chapter retry: index=${index}, reason=${reason}`)
           continue
         }
-        console.warn(`Reader chapter load failed: index=${index}, reason=${reason}`)
+        console.warn(`Reader chapter load failed: index=${index}, reason=${reason} ${error?.stack ?? ''}`)
         this.dispatchEvent(new CustomEvent('chapter-state', { detail: {
           state: 'failed', reason, index,
           durationMs: Math.max(0, Date.now() - started),
@@ -2302,7 +2333,7 @@ export class Paginator extends HTMLElement {
     const documents = [...this.getContents().map(({ doc }) => doc),
       ...[...this.#pendingViews].map(view => view.document)]
     for (const doc of documents) {
-      if (fontColor) doc?.documentElement?.style.setProperty('--modu-reader-font-color', fontColor)
+      if (fontColor) doc?.documentElement?.style?.setProperty('--modu-reader-font-color', fontColor)
     }
     // Replacing a sheet containing @font-face makes WebKit/Chromium hide text
     // while reloading fonts, even when only its color declarations changed.
