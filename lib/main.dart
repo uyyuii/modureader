@@ -15,6 +15,7 @@ import 'package:anx_reader/utils/app_motion.dart';
 import 'package:anx_reader/widgets/app_route_surface.dart';
 import 'package:anx_reader/utils/app_version.dart';
 import 'package:anx_reader/service/app_brightness.dart';
+import 'package:anx_reader/service/app_icons.dart';
 import 'package:anx_reader/utils/reader_route_observer.dart';
 import 'package:anx_reader/service/feedback/crash_journal.dart';
 import 'package:anx_reader/service/knowledge/bundled_model_defaults.dart';
@@ -418,6 +419,7 @@ class _MyAppState extends ConsumerState<MyApp>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     windowManager.addListener(this);
+    unawaited(AppIcons.instance.initialize());
     Prefs().addListener(_checkThemeSchedule);
     _checkThemeSchedule();
     _syncConnectivity = Connectivity().onConnectivityChanged.listen(
@@ -447,6 +449,7 @@ class _MyAppState extends ConsumerState<MyApp>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     windowManager.removeListener(this);
+    AppIcons.instance.dispose();
     Prefs().removeListener(_checkThemeSchedule);
     _themeScheduleTimer?.cancel();
     _syncConnectivity?.cancel();
@@ -552,6 +555,7 @@ class _MyAppState extends ConsumerState<MyApp>
       Sync().pauseAutomaticSync();
     } else if (state == AppLifecycleState.resumed) {
       _checkThemeSchedule();
+      unawaited(AppIcons.instance.refresh());
       Prefs().refreshLinkedReadTheme();
       if (AnxPlatform.isIOS) {
         Server().start();

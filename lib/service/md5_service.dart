@@ -1,4 +1,7 @@
+import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/service/read_only_book_file.dart';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/dao/book.dart';
 import 'package:anx_reader/models/import_file_check.dart';
@@ -10,7 +13,7 @@ import 'package:crypto/crypto.dart';
 class MD5Service {
   static Future<String?> calculateFileMd5(String filePath) async {
     try {
-      final file = File(filePath);
+      final file = readOnlyBookFile(filePath);
       if (!await file.exists()) {
         return null;
       }
@@ -89,24 +92,48 @@ class MD5Service {
     );
   }
 
+  static Future<String> importDigest(String path) async {
+    final watch = Stopwatch()..start();
+    final value = await compute(_digest, path);
+    AnxLog.info('Import checksum: ${watch.elapsedMilliseconds} ms');
+    return value;
+  }
+
+  static Future<String> _digest(String path) async {
+    final bytes =
+        readOnlyBookFile(path).openRead().timeout(const Duration(minutes: 1));
+    return (await md5.bind(bytes).first).toString();
+  }
+
   static Future<List<ImportFileCheck>> checkImportFiles(
       List<String> filePaths) async {
     List<ImportFileCheck> results = [];
 
     for (final filePath in filePaths) {
-      final md5 = await calculateFileMd5(filePath);
-      Book? duplicateBook;
-
-      if (md5 != null) {
-        duplicateBook = await checkDuplicateByMd5(md5);
+      try {
+        final file = File(filePath);
+        final before = await file.stat();
+        final md5 = await importDigest(filePath);
+        if (!ImportFileCheck.unchanged(before, await file.stat())) {
+          throw const FileSystemException('文件校验期间内容已更改');
+        }
+        final duplicateBook = await checkDuplicateByMd5(md5);
+        results.add(ImportFileCheck(
+          filePath: filePath,
+          verifiedStat: before,
+          md5: md5,
+          isDuplicate: duplicateBook != null &&
+              !duplicateBook.isDeleted &&
+              (!Prefs().readingDataOnly ||
+                  await File(duplicateBook.fileFullPath).exists()),
+          duplicateBook: duplicateBook,
+        ));
+      } on Exception catch (error) {
+        // One unavailable file must not bypass duplicate checks for the batch.
+        AnxLog.warning('Import check failed: ${error.runtimeType}');
+        results.add(
+            ImportFileCheck(filePath: filePath, md5: null, isDuplicate: false));
       }
-
-      results.add(ImportFileCheck(
-        filePath: filePath,
-        md5: md5,
-        isDuplicate: duplicateBook != null && !duplicateBook.isDeleted,
-        duplicateBook: duplicateBook,
-      ));
     }
 
     return results;

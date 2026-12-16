@@ -53,6 +53,7 @@ import 'package:anx_reader/models/read_theme.dart';
 import 'package:anx_reader/models/reading_rules.dart';
 import 'package:anx_reader/models/search_result_model.dart';
 import 'package:anx_reader/models/toc_item.dart';
+import 'package:anx_reader/models/pdf_page_numbering.dart';
 import 'package:anx_reader/models/reader_progress.dart';
 import 'package:anx_reader/page/book_player/image_viewer.dart';
 import 'package:anx_reader/page/home_page.dart';
@@ -347,8 +348,64 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
         .catchError((_) => null));
   }
 
-  bool get isPdfDocument => widget.book.filePath.toLowerCase().endsWith('.pdf');
+  bool get isPdfDocument =>
+      mounted && widget.book.filePath.toLowerCase().endsWith('.pdf');
   final documentReadingMode = ValueNotifier(DocumentReadingMode.standard);
+  final pdfNumbering = ValueNotifier(const PdfPageNumbering());
+  final pdfAutomaticNumbering = ValueNotifier<PdfPageNumbering?>(null);
+  List<PdfPageBreak>? pdfPageBreaks = const [];
+  bool _pdfNumberingLoaded = false;
+
+  String? get currentPdfPageLabel =>
+      currentChapter > 0 && pdfNumbering.value.hasLabels
+          ? pdfNumbering.value.labelAt(currentChapter)
+          : null;
+
+  String get displayChapterTitle {
+    final label = currentPdfPageLabel;
+    if (label != null && chapterHref.startsWith('pdf-page:')) {
+      return ModuStrings.text(context, '第 $label 页', 'Page $label');
+    }
+    return chapterTitle;
+  }
+
+  void _updatePdfNumbering() {
+    pdfNumbering.value = pdfPageBreaks == null
+        ? pdfAutomaticNumbering.value ?? const PdfPageNumbering()
+        : PdfPageNumbering(breaks: pdfPageBreaks!);
+    setState(() {});
+  }
+
+  Future<void> _loadPdfNumbering() async {
+    if (_pdfNumberingLoaded || !_readerReady || totalChapters < 1) return;
+    _pdfNumberingLoaded = true;
+    final saved =
+        PdfReadingStateStore(Prefs().prefs).readPageBreaks(cssBookKey);
+    pdfPageBreaks = saved == null
+        ? null
+        : PdfPageBreak.read(saved, totalChapters) ?? const [];
+    _updatePdfNumbering();
+    Map<String, dynamic> data;
+    try {
+      data = await _pdfPreviewCall(
+          'return await window.getPdfPageNumbering();', {});
+    } catch (_) {
+      data = {};
+    }
+    if (!mounted) return;
+    pdfAutomaticNumbering.value =
+        PdfPageNumbering.automatic(data, totalChapters);
+    if (pdfPageBreaks == null) _updatePdfNumbering();
+  }
+
+  Future<void> savePdfPageBreaks(List<PdfPageBreak>? breaks) async {
+    await PdfReadingStateStore(Prefs().prefs).savePageBreaks(
+        cssBookKey, breaks?.map((entry) => entry.toJson()).toList());
+    if (!mounted) return;
+    pdfPageBreaks = breaks;
+    _updatePdfNumbering();
+  }
+
   final pdfZoom = ValueNotifier<double>(1);
 
   void _updatePdfZoom(double value) {
@@ -892,6 +949,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
         readerShortcuts: ${jsonEncode(Prefs().readerShortcuts.actions(ctrlBrackets: Prefs().keyboardShortcutTurnPage))},
         tapOnlyPageTurn: ${Prefs().tapOnlyPageTurn},
         longPressSelectParagraph: ${Prefs().longPressSelectParagraph},
+        doubleClickDeleteMark: ${Prefs().doubleClickDeleteMark},
         selectionLocale: ${jsonEncode(Prefs().effectiveLocale.toLanguageTag())},
         selectionSafeInsets: ${jsonEncode(_selectionSafeInsets)},
         scrollPagePercent: ${stylePrefs.scrollPagePercent},
@@ -1145,6 +1203,24 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
     webViewController.evaluateJavascript(source: '''
       addBookmarkHere()
       ''');
+  }
+
+  Future<void> _deletePlainMark(int id, String cfi) async {
+    try {
+      final removed = await bookNoteDao.deletePlainMark(book.id, id, cfi);
+      if (!mounted) return;
+      if (removed) {
+        await removeAnnotation(cfi);
+        return;
+      }
+      await renderAnnotations(webViewController);
+    } catch (error) {
+      AnxLog.warning('Quick mark deletion failed: ${error.runtimeType}');
+    }
+    if (mounted) {
+      AnxToast.show(ModuStrings.text(context, '删除失败，请单击标注后重试',
+          'Could not delete. Tap the mark and try again.'));
+    }
   }
 
   Future<void> removeAnnotation(String cfi) async {
@@ -2039,6 +2115,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
             _readerReady = true;
             _readerLoadFailed = false;
           });
+          if (isPdfDocument) unawaited(_loadPdfNumbering());
           widget.onFirstPaint?.call();
           _configureEinkPreferences();
           _configureOcrPrecache();
@@ -2122,6 +2199,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
           chapterTotalPages = location['chapterTotalPages'] ?? 0;
           currentChapter = location['currentChapter'] ?? 0;
           totalChapters = location['totalChapters'] ?? 0;
+          if (isPdfDocument) unawaited(_loadPdfNumbering());
           bookCurrentPage = location['bookCurrentPage'] ?? 0;
           bookTotalPages = location['bookTotalPages'] ?? 0;
           bookmarkExists = location['bookmark']['exists'] ?? false;
@@ -2381,6 +2459,14 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
 
           int id = annotation['annotation']['id'];
           String cfi = annotation['annotation']['value'];
+          if (annotation['quickDelete'] == true &&
+              Prefs().doubleClickDeleteMark &&
+              !quickMarkEnabled &&
+              id > 0 &&
+              cfi.isNotEmpty) {
+            unawaited(_deletePlainMark(id, cfi));
+            return;
+          }
           String note = annotation['annotation']['note'];
           final rawContextText = annotation['contextText']?.toString();
           _lastSelectionContextText =
@@ -2466,12 +2552,10 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
                               'return await window.bookImageGalleryIndex(token);',
                           arguments: {'token': token},
                         );
-                        final value = result?.value;
-                        if (result?.error != null || value is! Map) {
+                        if (result == null || result.error != null) {
                           throw StateError('Image index unavailable');
                         }
-                        return ImageGalleryIndex(value['count'] as int,
-                            value['initialIndex'] as int);
+                        return ImageGalleryIndex.fromBridge(result.value);
                       },
                 loadImage: (index) async {
                   final result = await controller.callAsyncJavaScript(
@@ -2630,7 +2714,19 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
     // Translation starts only from an explicit action in this reader session.
   }
 
+  Future<void> Function(String)? markSelection;
+
   void removeOverlay() {
+    if (markSelection != null) {
+      markSelection = null;
+      if (AnxPlatform.isAndroid) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            readingPageKey.currentState?.refreshDocumentReaderActivity();
+          }
+        });
+      }
+    }
     _selectionClearLocked = false;
     _selectionClearPending = false;
     if (contextMenuEntry == null || contextMenuEntry?.mounted == false) return;
@@ -2781,6 +2877,8 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
     _einkPageRefresh.dispose();
     _translationSession.stop();
     documentReadingMode.dispose();
+    pdfNumbering.dispose();
+    pdfAutomaticNumbering.dispose();
     pdfZoom.dispose();
     _translationModes.dispose();
     readingProgress.dispose();
@@ -2918,23 +3016,23 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
 
     Widget getWidget(ReadingInfoEnum readingInfoEnum, TextStyle textStyle) {
       final chapterTitleWidget = Text(
-        chapterTitle.isEmpty ? widget.book.title : chapterTitle,
+        chapterTitle.isEmpty ? widget.book.title : displayChapterTitle,
         style: textStyle,
       );
 
       final chapterProgressWidget = Text(
-        readingProgress.value.chapterProgress,
+        currentPdfPageLabel ?? readingProgress.value.chapterProgress,
         style: textStyle,
       );
       final chapterPageProgressWidget = Text(
-        readingProgress.value.chapterPageProgress,
+        currentPdfPageLabel ?? readingProgress.value.chapterPageProgress,
         style: textStyle,
       );
 
       final bookProgressWidget =
           Text('${(percentage * 100).toStringAsFixed(2)}%', style: textStyle);
       final bookPageProgressWidget = Text(
-        readingProgress.value.bookPageProgress,
+        currentPdfPageLabel ?? readingProgress.value.bookPageProgress,
         style: textStyle,
       );
       final chapterPercentProgressWidget = Text(

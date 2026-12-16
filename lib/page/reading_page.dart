@@ -599,16 +599,22 @@ class ReadingPageState extends ConsumerState<ReadingPage>
   void _updatePageKeys({bool force = false}) {
     if (!mounted) return;
     epubPlayerKey.currentState?.setDocumentReaderActive(_canUsePageKeys);
+    final canMark = _readingRouteVisible && _canMarkSelection;
     _pageKeys.update(
-        active: _canUsePageKeys || _canUseNarrationKeys,
+        active: _canUsePageKeys || _canUseNarrationKeys || canMark,
         volume: _canUsePageKeys && Prefs().volumeKeyTurnPage,
         shortcuts: [
           ...Prefs()
               .readerShortcuts
-              .nativeBindings(ctrlBrackets: Prefs().keyboardShortcutTurnPage)
+              .nativeBindings(
+                  selection: canMark,
+                  ctrlBrackets: Prefs().keyboardShortcutTurnPage)
               .where((binding) =>
                   _canUsePageKeys ||
-                  const [4, 6, 7].contains(binding['action']))
+                  (_canUseNarrationKeys &&
+                      const [4, 6, 7].contains(binding['action'])) ||
+                  (canMark &&
+                      const [21, 22, 23].contains(binding['action'])))
               .where((binding) =>
                   !_documentArrowPan ||
                   binding['modifiers'] != 0 ||
@@ -650,6 +656,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
 
   @override
   void initState() {
+    FocusManager.instance.addEarlyKeyEventHandler(_markKey);
     _readerFocusNode = FocusNode(debugLabel: 'reading_page_focus');
     _pageKeys = ReaderPageKeys(
         onShortcut: (code) {
@@ -661,6 +668,11 @@ class ReadingPageState extends ConsumerState<ReadingPage>
             return;
           }
           for (final action in ReaderAction.values) {
+            if (action.nativeCode == code &&
+                ReaderAction.marks.contains(action.name)) {
+              unawaited(handleReaderShortcut(action.name));
+              return;
+            }
             if (action.nativeCode == code &&
                 (_isNarrationShortcut(action.name)
                     ? _canUseNarrationKeys
@@ -735,6 +747,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     unawaited(epubPlayerKey.currentState
         ?.saveReadingProgress(captureVisiblePage: true));
     epubPlayerKey.currentState?.detachNarration();
+    FocusManager.instance.removeEarlyKeyEventHandler(_markKey);
     FocusManager.instance.removeListener(_updatePageKeys);
     _pageKeys.dispose();
     Prefs().removeListener(_updateReadingSync);
@@ -919,8 +932,47 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     }
   }
 
+  bool get _canMarkSelection {
+    if (!mounted ||
+        widget.book.isDeleted ||
+        !_readingRouteVisible ||
+        _observedRoute?.isCurrent != true ||
+        _aiChat != null ||
+        _searchDialogOpen ||
+        _readerDrawerOpen ||
+        epubPlayerKey.currentState?.markSelection == null) {
+      return false;
+    }
+    final focus = FocusManager.instance.primaryFocus?.context;
+    final editor = focus?.widget is EditableText
+        ? focus!.widget as EditableText
+        : focus?.findAncestorWidgetOfExactType<EditableText>();
+    return editor == null || editor.readOnly;
+  }
+
+  KeyEventResult _markKey(KeyEvent event) {
+    if (event is KeyUpEvent || !_canMarkSelection) {
+      return KeyEventResult.ignored;
+    }
+    final action = Prefs()
+        .readerShortcuts
+        .actions(ctrlBrackets: Prefs().keyboardShortcutTurnPage)[
+            ReaderKey.fromEvent(event)?.id];
+    if (action == null || !ReaderAction.marks.contains(action)) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent) unawaited(handleReaderShortcut(action));
+    return KeyEventResult.handled;
+  }
+
   bool _shortcutBusy = false;
   Future<void> handleReaderShortcut(String action) async {
+    if (ReaderAction.marks.contains(action)) {
+      if (_canMarkSelection) {
+        await epubPlayerKey.currentState?.markSelection?.call(action);
+      }
+      return;
+    }
     if ((_isNarrationShortcut(action)
             ? !_canUseNarrationKeys
             : !_canUsePageKeys) ||

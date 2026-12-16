@@ -234,6 +234,27 @@ class _OtherSettingsState extends State<OtherSettings> {
       );
     }
 
+    Widget doubleClickDeleteMark() {
+      return ListTile(
+        key: const ValueKey('double-click-delete-mark'),
+        contentPadding: EdgeInsets.zero,
+        title: SettingHelpTitle(
+          title: ModuStrings.text(context, '双击删除标注',
+              'Double-click to delete a mark'),
+          description: ModuStrings.text(context,
+              '快速双击同一处标注可直接删除。写有想法的标注仍需手动确认。',
+              'Double-click the same spot to remove a mark immediately. Marks with notes still require confirmation.'),
+        ),
+        trailing: Switch(
+          value: _stylePrefs.doubleClickDeleteMark,
+          onChanged: (value) {
+            setState(() => _stylePrefs.doubleClickDeleteMark = value);
+            epubPlayerKey.currentState?.changeStyle(null);
+          },
+        ),
+      );
+    }
+
     ListTile autoAdjustReadingTheme() {
       return ListTile(
         contentPadding: EdgeInsets.zero,
@@ -327,6 +348,7 @@ class _OtherSettingsState extends State<OtherSettings> {
             autoAdjustReadingTheme(),
             ebookOnly(autoTranslateSelection()),
             ebookOnly(autoMarkSelection()),
+            ebookOnly(doubleClickDeleteMark()),
           ]),
           group([
             LongPressSelectionTile(

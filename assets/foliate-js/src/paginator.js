@@ -11,7 +11,8 @@ import { bookFrameSandbox } from './frame-script-policy.js'
 import { ContinuousSectionWindow } from './continuous-section-window.js'
 import { VerticalColumnRules, prepareVerticalRuledProse } from './vertical-column-rules.js'
 import './transient-scrollbar.js'
-import { alignPaginatedText, resetPageAlignment, fitTextLineSpacing, lineAlignedOffset, invalidateScrollLines, prepareScrollLines } from './text-page-layout.js'
+import { alignPaginatedText, resetPageAlignment, fitTextLineSpacing, lineAlignedOffset,
+  invalidateScrollLines, prepareScrollLines, prepareEnglishHyphenation } from './text-page-layout.js'
 
 const lerp = (min, max, x) => x * (max - min) + min
 const easeOutSine = x => Math.sin((x * Math.PI) / 2)
@@ -463,8 +464,10 @@ class View {
     this.setImageSize()
     timing?.('layout_styles', styling)
     const spacing = Date.now()
-    if (!this.#coverImage && !vertical && !this.#rtl && !parallelTranslation)
+    if (!this.#coverImage && !vertical && !this.#rtl && !parallelTranslation) {
+      prepareEnglishHyphenation(doc)
       fitTextLineSpacing(doc, height)
+    }
     timing?.('layout_spacing', spacing)
     const expanding = Date.now()
     this.expand()
@@ -521,8 +524,10 @@ class View {
     this.setImageSize()
     timing?.('layout_styles', styling)
     const spacing = Date.now()
-    if (!this.#coverImage && !vertical && !this.#rtl && !parallelTranslation)
+    if (!this.#coverImage && !vertical && !this.#rtl && !parallelTranslation) {
+      prepareEnglishHyphenation(doc)
       fitTextLineSpacing(doc)
+    }
     timing?.('layout_spacing', spacing)
     const extent = this.#coverImage || vertical || parallelTranslation ? undefined : alignPaginatedText(doc,
       { width, height, gap, columnWidth, topMargin, bottomMargin }, this.#rtl, timing, () => this.#measureColumnExtent())

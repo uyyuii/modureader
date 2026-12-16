@@ -1,4 +1,5 @@
 import 'package:anx_reader/l10n/generated/L10n.dart';
+import 'package:anx_reader/l10n/modu_strings.dart';
 import 'package:anx_reader/models/reader_progress.dart';
 import 'package:anx_reader/page/book_player/epub_player.dart';
 import 'package:flutter/material.dart';
@@ -12,10 +13,16 @@ class ProgressWidget extends StatelessWidget {
   Widget build(BuildContext context) {
     final player = epubPlayerKey.currentState;
     if (player == null) return const SizedBox.shrink();
-    return ValueListenableBuilder<ReaderProgress>(
-      valueListenable: player.readingProgress,
-      builder: (context, progress, _) => ReadingProgressControls(
-        progress: progress,
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        player.readingProgress,
+        if (player.isPdfDocument) player.pdfNumbering
+      ]),
+      builder: (context, _) => ReadingProgressControls(
+        progress: player.readingProgress.value,
+        currentPageLabel: player.currentPdfPageLabel,
+        currentTitle: player.isPdfDocument ? player.displayChapterTitle : null,
+        physicalPageCount: player.isPdfDocument ? player.totalChapters : null,
         onSeek: player.goToPercentage,
         onPreviousChapter: player.prevChapter,
         onPreviousPage: player.prevPage,
@@ -32,6 +39,9 @@ class ReadingProgressControls extends StatefulWidget {
   const ReadingProgressControls({
     super.key,
     required this.progress,
+    this.currentPageLabel,
+    this.currentTitle,
+    this.physicalPageCount,
     required this.onSeek,
     required this.onPreviousChapter,
     required this.onPreviousPage,
@@ -39,6 +49,8 @@ class ReadingProgressControls extends StatefulWidget {
     required this.onNextChapter,
   });
   final ReaderProgress progress;
+  final String? currentPageLabel, currentTitle;
+  final int? physicalPageCount;
   final Future<void> Function(double) onSeek;
   final VoidCallback onPreviousChapter,
       onPreviousPage,
@@ -57,10 +69,15 @@ class _ReadingProgressControlsState extends State<ReadingProgressControls> {
   Widget build(BuildContext context) {
     final l10n = L10n.of(context);
     final progress = widget.progress;
+    // Each PDF section is a physical page. Its currentPage can be a crop panel.
+    final page = widget.physicalPageCount == null
+        ? progress.currentPage
+        : progress.currentChapter;
+    final pages = widget.physicalPageCount ?? progress.totalPages;
     final fraction = (_dragProgress ?? progress.percentage).clamp(0.0, 1.0);
     final target = _dragProgress == null ? null : progress.chapterAt(fraction);
     final title = target == null
-        ? progress.chapterTitle
+        ? widget.currentTitle ?? progress.chapterTitle
         : '${target.title.isEmpty ? l10n.readingPageChapterNumber(target.number) : target.title} (${target.number}/${progress.totalChapters})';
     Widget button(
             String key, String tooltip, IconData icon, VoidCallback action) =>
@@ -125,12 +142,14 @@ class _ReadingProgressControlsState extends State<ReadingProgressControls> {
         ]),
         Row(children: [
           ProgressDisplay(
-            mainText: progress.totalPages > 0 ? '${progress.currentPage}' : '—',
+            mainText: widget.currentPageLabel ?? (pages > 0 ? '$page' : '—'),
             subText: l10n.readingPageCurrentPage,
           ),
           ProgressDisplay(
-            mainText: progress.totalPages > 0 ? '${progress.totalPages}' : '—',
-            subText: l10n.readingPageChapterPages,
+            mainText: pages > 0 ? '$pages' : '—',
+            subText: widget.physicalPageCount == null
+                ? l10n.readingPageChapterPages
+                : ModuStrings.text(context, 'PDF 总页数', 'PDF pages'),
           ),
           ProgressDisplay(
             mainText: (fraction * 100).toStringAsFixed(2),

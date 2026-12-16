@@ -242,8 +242,7 @@ class _DocumentTextStyleDialogState extends State<DocumentTextStyleDialog> {
                                 for (final font in _fonts)
                                   DropdownMenuItem(
                                       value: font,
-                                      child: FontNamePreview(font,
-                                          filename: font)),
+                                      child: FontNamePreview.installed(font)),
                               ],
                               onChanged: _saving
                                   ? null

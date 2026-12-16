@@ -1,6 +1,7 @@
 import 'package:anx_reader/widgets/settings/setting_help_title.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/modu_strings.dart';
+import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/models/tts_role_config.dart';
 import 'package:anx_reader/providers/tts_providers.dart';
 import 'package:anx_reader/service/tts/models/tts_voice.dart';
@@ -9,6 +10,7 @@ import 'package:anx_reader/utils/app_motion.dart';
 import 'package:anx_reader/widgets/settings/settings_section.dart';
 import 'package:anx_reader/widgets/settings/settings_tile.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Narration/dialogue voices, plus an optional per-book override.
@@ -34,8 +36,29 @@ class _TtsRoleSettingsSectionState
   List<TtsVoice>? _voices;
   String? _voicesService;
   bool _loadingVoices = false;
+  late final TextEditingController _maxCharsController =
+      TextEditingController(text: '${_config.aiPreprocessMaxChars}');
 
   TtsRoleConfig get _config => Prefs().ttsRoleConfig;
+
+  /// Commit the typed character limit, clamping to the supported range and
+  /// falling back to the current value for empty/invalid input.
+  Future<void> _commitMaxChars() async {
+    final parsed = int.tryParse(_maxCharsController.text.trim());
+    final value = parsed == null
+        ? _config.aiPreprocessMaxChars
+        : TtsRoleConfig.clampAiPreprocessMaxChars(parsed);
+    if (value != _config.aiPreprocessMaxChars) {
+      await _save(_config.copyWith(aiPreprocessMaxChars: value));
+    }
+    if (mounted) _maxCharsController.text = '$value';
+  }
+
+  @override
+  void dispose() {
+    _maxCharsController.dispose();
+    super.dispose();
+  }
 
   bool get _systemEngine => Prefs().ttsService == 'system';
 
@@ -76,6 +99,107 @@ class _TtsRoleSettingsSectionState
   Future<void> _save(TtsRoleConfig config) async {
     await Prefs().saveTtsRoleConfig(config);
     if (mounted) setState(() {});
+  }
+
+  /// Providers usable for AI preprocessing: enabled, with a valid key and a
+  /// model. Mirrors the translation AI picker so the two settings stay in sync.
+  List<AiProvider> get _preprocessAiProviders {
+    final providers = <AiProvider>[];
+    for (final raw in Prefs().getAiProviders()) {
+      try {
+        final provider = AiProvider.fromJson(raw as Map<String, dynamic>);
+        if (provider.enabled &&
+            provider.hasValidKey &&
+            provider.model.trim().isNotEmpty) {
+          providers.add(provider);
+        }
+      } catch (_) {
+        // Ignore malformed legacy entries; AI settings can repair them.
+      }
+    }
+    return providers;
+  }
+
+  /// Display label for the selected preprocessing provider, falling back to a
+  /// hint when none is chosen or the chosen provider no longer exists.
+  String _preprocessProviderLabel(TtsRoleConfig config) {
+    final providers = _preprocessAiProviders;
+    if (providers.isEmpty) {
+      return ModuStrings.text(context, '无可用供应商，请先在 AI 设置中配置',
+          'No provider available; configure one in AI settings first');
+    }
+    for (final provider in providers) {
+      if (provider.id == config.aiPreprocessProviderId) {
+        return '${provider.title} · ${provider.model}';
+      }
+    }
+    return ModuStrings.text(context, '未选择（点击指定）', 'Not set (tap to choose)');
+  }
+
+  Future<void> _showPreprocessProviderPicker(TtsRoleConfig config) async {
+    final providers = _preprocessAiProviders;
+    if (providers.isEmpty) return;
+    final selected = await showModalBottomSheet<String>(
+      sheetAnimationStyle: AppMotion.style,
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  ModuStrings.text(context, '选择预处理 AI 供应商',
+                      'Select preprocessing AI provider'),
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
+            ),
+            Flexible(
+              child: RadioGroup<String>(
+                groupValue: config.aiPreprocessProviderId,
+                onChanged: (value) => Navigator.pop(sheetContext, value),
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final provider in providers)
+                      RadioListTile<String>(
+                        value: provider.id,
+                        title: Text(provider.title),
+                        subtitle: Text(provider.model),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(sheetContext, ''),
+                      child: Text(
+                          ModuStrings.text(context, '使用默认', 'Use default')),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (selected != null && mounted) {
+      final enabled = selected.isNotEmpty;
+      await _save(config.copyWith(
+        aiPreprocessProviderEnabled: enabled,
+        aiPreprocessProviderId: selected,
+      ));
+    }
   }
 
   Future<void> _saveBook(TtsRoleBookOverride override) async {
@@ -364,6 +488,95 @@ class _TtsRoleSettingsSectionState
                     title: ModuStrings.text(context, '对话语速', 'Dialogue speed'),
                     current: config.dialogueRate,
                     apply: (rate) => config.copyWith(dialogueRate: rate),
+                  ),
+                ),
+              if (enabled)
+                SettingsTile.switchTile(
+                  key: const ValueKey('tts-role-ai-preprocess'),
+                  leading: const Icon(Icons.auto_awesome_outlined),
+                  title: Text(ModuStrings.text(
+                      context, '预处理文章数据', 'Preprocess text with AI')),
+                  description: Text(ModuStrings.text(
+                    context,
+                    "将待朗读的段落发送给「AI 设置」中的默认供应商，标注对话和旁白。需要配置 API Key，开始朗读可能稍慢，失败时自动使用引号识别。",
+                    "Send upcoming passages to the default provider in AI settings to label dialogue and narration. Requires an API key. Playback may start more slowly, and quote detection is used if preprocessing fails.",
+                  )),
+                  initialValue: config.aiPreprocess,
+                  onToggle: (value) async {
+                    await _save(config.copyWith(
+                      aiPreprocess: value,
+                      // Turning preprocessing off also disables the dedicated
+                      // provider so re-enabling starts from the safe default.
+                      aiPreprocessProviderEnabled:
+                          value ? config.aiPreprocessProviderEnabled : false,
+                    ));
+                  },
+                ),
+              if (enabled && config.aiPreprocess)
+                SettingsTile.switchTile(
+                  key:
+                      const ValueKey('tts-role-ai-preprocess-provider-enabled'),
+                  leading: const Icon(Icons.cloud_outlined),
+                  title: Text(ModuStrings.text(
+                      context, '指定 AI 服务', 'Use a dedicated AI service')),
+                  description: Text(ModuStrings.text(
+                    context,
+                    '开启后为预处理单独指定供应商（在「AI 设置 → 供应商配置中心」中配置），与日常对话 AI 分开；不可用时自动回退默认服务。',
+                    'When on, preprocessing uses a dedicated provider configured in AI settings → provider center, separate from the chat AI; falls back to the default service when unavailable.',
+                  )),
+                  initialValue: config.aiPreprocessProviderEnabled,
+                  onToggle: (value) async {
+                    await _save(config.copyWith(
+                      aiPreprocessProviderEnabled: value,
+                      // Auto-pick the first usable provider when enabling with
+                      // no selection yet, so the switch has an immediate effect.
+                      aiPreprocessProviderId:
+                          value && config.aiPreprocessProviderId.isEmpty
+                              ? (_preprocessAiProviders.isNotEmpty
+                                  ? _preprocessAiProviders.first.id
+                                  : '')
+                              : config.aiPreprocessProviderId,
+                    ));
+                  },
+                ),
+              if (enabled &&
+                  config.aiPreprocess &&
+                  config.aiPreprocessProviderEnabled)
+                SettingsTile.navigation(
+                  key: const ValueKey('tts-role-ai-preprocess-provider'),
+                  leading: const Icon(Icons.api_outlined),
+                  title: Text(ModuStrings.text(
+                      context, '预处理 AI 供应商', 'Preprocessing AI provider')),
+                  value: Text(_preprocessProviderLabel(config)),
+                  onPressed: (_) => _showPreprocessProviderPicker(config),
+                ),
+              if (enabled && config.aiPreprocess)
+                CustomSettingsTile(
+                  child: Padding(
+                    padding: const EdgeInsetsDirectional.only(
+                        start: 20, end: 20, top: 4, bottom: 12),
+                    child: TextField(
+                      key: const ValueKey('tts-role-ai-preprocess-max-chars'),
+                      controller: _maxCharsController,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                      ],
+                      decoration: InputDecoration(
+                        labelText: ModuStrings.text(context, '单次预处理最大字符数',
+                            'Max characters per preprocess'),
+                        helperText: ModuStrings.text(
+                          context,
+                          '默认 6000，范围 500–100000。越小加载越快、消耗越少。',
+                          'Default 6000, range 500–100000. Smaller loads faster and costs less.',
+                        ),
+                        helperMaxLines: 2,
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      onSubmitted: (_) => _commitMaxChars(),
+                      onTapOutside: (_) => _commitMaxChars(),
+                    ),
                   ),
                 ),
             ],

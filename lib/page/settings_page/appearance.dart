@@ -7,12 +7,15 @@ import 'package:anx_reader/l10n/modu_strings.dart';
 import 'package:anx_reader/utils/env_var.dart';
 import 'package:anx_reader/widgets/common/anx_segmented_button.dart';
 import 'package:anx_reader/widgets/settings/settings_title.dart';
+import 'package:anx_reader/service/app_icons.dart';
+import 'package:anx_reader/widgets/settings/app_icon_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:anx_reader/widgets/settings/settings_section.dart';
 import 'package:anx_reader/widgets/settings/settings_tile.dart';
 import 'package:anx_reader/enums/bookshelf_folder_style.dart';
 import 'package:anx_reader/page/settings_page/theme_colors.dart';
 import 'package:anx_reader/page/settings_page/weread_settings.dart';
+import 'package:anx_reader/page/settings_page/bangumi_settings.dart';
 
 const List<Map<String, String>> languageOptions = [
   {'system': 'System'},
@@ -140,6 +143,8 @@ class _AppearanceSettingState extends State<AppearanceSetting> {
                       builder: (_) => const ThemeColorsPage()));
                   if (context.mounted) setState(() {});
                 }),
+            if (AppIcons.instance.supported)
+              const AppIconTile(key: ValueKey('app-icon')),
             SettingsTile.switchTile(
               title: Text('OLED · ${L10n.of(context).settingsDarkMode}'),
               leading: const Icon(Icons.brightness_2),
@@ -567,6 +572,17 @@ class _AppearanceSettingState extends State<AppearanceSetting> {
               onPressed: (context) => Navigator.of(context).push(
                   MaterialPageRoute(
                       builder: (_) => const WereadSettingsPage())),
+            ),
+            SettingsTile.navigation(
+              key: const ValueKey('bangumi-connection'),
+              leading: const Icon(Icons.menu_book_outlined),
+              title: Text(ModuStrings.text(
+                  context, '关联 Bangumi', 'Bangumi connection')),
+              description: Text(ModuStrings.text(context,
+                  '公开书籍资料的开关与说明，无需 API Key', 'Switch and notes for public book information; no API key needed')),
+              onPressed: (context) => Navigator.of(context).push(
+                  MaterialPageRoute(
+                      builder: (_) => const BangumiSettingsPage())),
             ),
           ],
         ),

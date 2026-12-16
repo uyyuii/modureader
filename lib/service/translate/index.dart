@@ -1,5 +1,6 @@
 import 'dart:core';
 
+import 'package:anx_reader/widgets/reading_page/popup_output.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/enums/lang_list.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
@@ -59,6 +60,21 @@ enum TranslateService {
 TranslateService getTranslateService(String name) =>
     TranslateRegistry.current.resolveService(name) ??
     TranslateService.microsoftFree;
+
+/// A translation attempt retrying cannot fix.
+///
+/// Offline, a blocked host and a request timeout all return the same failure
+/// however many times they are tried, so retrying them only multiplies the
+/// reader's wait: a blocked free endpoint once made one plugin call hang for a
+/// minute and wrote three stack traces to the log.
+class TranslateUnavailableException implements Exception {
+  const TranslateUnavailableException(this.cause);
+
+  final Object cause;
+
+  @override
+  String toString() => 'TranslateUnavailableException($cause)';
+}
 
 /// Base class for all translation service providers.
 /// Subclasses must implement [service], [label], [translate], and [translateStream].
@@ -126,6 +142,9 @@ abstract class TranslateServiceProvider {
 
         throw Exception(
             'Translation returned no valid result: ${lastResult ?? 'No result'}');
+      } on TranslateUnavailableException {
+        // Nothing about the network state changed between attempts.
+        rethrow;
       } catch (e) {
         if (attempt < maxRetries) {
           AnxLog.warning(
@@ -159,7 +178,8 @@ abstract class TranslateServiceProvider {
           } else if (snapshot.hasError) {
             return Text('Error: ${snapshot.error}');
           } else if (snapshot.hasData) {
-            return Text(snapshot.data!);
+            return PopupOutput(
+                builder: (style) => Text(snapshot.data!, style: style));
           } else {
             return const Text('');
           }

@@ -1,3 +1,4 @@
+import { applyPdfTheme, bindPdfBitmap, resolvePdfTheme } from './pdf-page-theme.js'
 import { bookFrameSandbox } from './frame-script-policy.js'
 import { adjacentPanel, readingRegions, restoredPanel, layoutSignature,
     validateReadingLayout, resolveReadingRegions } from './pdf-reading-layout.js'
@@ -90,24 +91,23 @@ export class FixedLayout extends HTMLElement {
     #autoAt = 0
     #overlayers = new Map()
     #pdfNightMode = false
+    #pdfReaderColors
     readerActive = true
-    setPdfNightMode(enabled) {
+    setPdfNightMode(enabled, paper, ink) {
+        this.#pdfReaderColors = { paper, ink }
         this.#pdfNightMode = enabled === true
-        if (!this.book?.sections.some(section => section.loadFrame)) return
-        this.style.backgroundColor = this.#pdfNightMode ? '#000' : ''
-        for (const { doc, index } of this.getContents()) this.#applyPdfNightMode(doc, index)
+        this.#refreshPdfTheme()
     }
-    #applyPdfNightMode(doc, index) {
+    #refreshPdfTheme() {
+        if (!this.book?.sections.some(section => section.loadFrame)) return
+        const theme = resolvePdfTheme(this.#pdfView.theme, this.#pdfNightMode, this.#pdfReaderColors)
+        this.style.backgroundColor = theme ? '#' + theme.paper.toString(16).padStart(6, '0') : ''
+        for (const { doc, index } of this.getContents()) this.#applyPdfTheme(doc, index)
+    }
+    #applyPdfTheme(doc, index) {
         if (!this.book?.sections[index]?.loadFrame) return
-        let sheet = doc.getElementById('modu-pdf-night-mode')
-        if (!this.#pdfNightMode) { sheet?.remove(); return }
-        if (sheet) return
-        // Filter only the bitmaps: OCR selections, links and marks keep their colours and coordinates.
-        sheet = doc.createElement('style')
-        sheet.id = 'modu-pdf-night-mode'
-        sheet.textContent = `html, body { background: #000 !important; }
-            img[data-document-base], img[data-document-detail] { filter: invert(1); }`
-        doc.head.append(sheet)
+        applyPdfTheme(doc, resolvePdfTheme(this.#pdfView.theme, this.#pdfNightMode, this.#pdfReaderColors),
+            () => this.book.documentAnalysis?.page(index))
     }
     get pdfReading() { return this.#pdfEnabled }
     get isNavigating() { return this.#pdfBusy }
@@ -115,6 +115,15 @@ export class FixedLayout extends HTMLElement {
     setPdfView(value) {
         if (this.#destroyed || this.#pdfBusy || !this.book?.readingRegionRenderer) return false
         const next = normalizePdfView(value)
+        const { theme, ...layout } = next
+        const { theme: oldTheme, ...oldLayout } = this.#pdfView
+        const changeTheme = JSON.stringify(theme) !== JSON.stringify(oldTheme)
+        if (changeTheme && JSON.stringify(layout) === JSON.stringify(oldLayout)) {
+            // Repaint even while zoomed or panned without touching the scroll position or PDF renderer.
+            this.#pdfView = next
+            this.#refreshPdfTheme()
+            return true
+        }
         this.#pdfScroll?.flushPosition()
         if (this.#pdfViewportDirty && this.pdfRegionLocation) this.#reportLocation('viewport')
         const previous = this.#pdfView, location = this.pdfRegionLocation
@@ -123,10 +132,16 @@ export class FixedLayout extends HTMLElement {
             next.display?.hideWatermarks !== previous.display?.hideWatermarks
         if (next.fit !== this.#pdfView.fit) this.#pdfCenter = null
         this.#pdfView = next
+        if (changeTheme) this.#refreshPdfTheme()
         this.#autoAt = Date.now()
         if ((changeMode || changeImage) && this.#pdfEnabled && location) {
             return this.#showPdfPanel(location.page, location.panel, 'layout', null, location.center).then(ok => {
-                if (!ok) { this.#pdfView = previous; this.#pdfScroll?.activate('layout'); this.#pdfRetry = null }
+                if (!ok) {
+                    this.#pdfView = previous
+                    if (changeTheme) this.#refreshPdfTheme()
+                    this.#pdfScroll?.activate('layout')
+                    this.#pdfRetry = null
+                }
                 return ok
             })
         }
@@ -305,6 +320,7 @@ export class FixedLayout extends HTMLElement {
             // Append after all original nodes to keep existing CFI paths stable.
             frame.iframe.contentDocument.body.append(img)
             frame.detail = img
+            bindPdfBitmap(img, region)
             if (this.#pdfDetailUrl) URL.revokeObjectURL(this.#pdfDetailUrl)
             this.#pdfDetailUrl = url
             url = null
@@ -431,6 +447,7 @@ export class FixedLayout extends HTMLElement {
                 left: `${crop.x * frame.width}px`, top: `${crop.y * frame.height}px`,
                 width: `${crop.width * frame.width}px`, height: `${crop.height * frame.height}px` })
             await img.decode()
+            bindPdfBitmap(img, crop)
             }
             if (!active()) return false
             frame.crop = crop
@@ -530,7 +547,7 @@ export class FixedLayout extends HTMLElement {
         super()
 
         this.addEventListener('load', ({ detail: { doc, index } }) => {
-            this.#applyPdfNightMode(doc, index)
+            this.#applyPdfTheme(doc, index)
             // PDF text/OCR stays in source-page coordinates; keep marks inside
             // that iframe so crop, zoom and rotation transform them together.
             if (!this.book.sections[index]?.loadFrame || this.#overlayers.has(doc)) return
@@ -592,7 +609,7 @@ export class FixedLayout extends HTMLElement {
                 clearTimeout(timeout)
                 iframe.removeEventListener('load', onload)
                 const doc = iframe.contentDocument
-                this.#applyPdfNightMode(doc, index)
+                this.#applyPdfTheme(doc, index)
                 doc.position = position
                 if (!deferred) this.dispatchEvent(new CustomEvent('load', { detail: { doc, index } }))
                 const { width, height } = getViewport(doc, this.defaultViewport)

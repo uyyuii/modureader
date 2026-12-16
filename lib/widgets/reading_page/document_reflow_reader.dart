@@ -26,6 +26,7 @@ import 'package:anx_reader/service/tts/tts_page_source.dart';
 import 'package:anx_reader/service/ocr/document_reflow_loader.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/modu_strings.dart';
+import 'package:anx_reader/dao/book_note.dart';
 import 'package:anx_reader/models/book_note.dart';
 import 'package:anx_reader/service/book_player/reader_word_selection.dart';
 import 'package:anx_reader/page/settings_page/ocr_model.dart';
@@ -46,6 +47,8 @@ import 'document_saved_text_actions.dart';
 import '../common/app_scroll_behavior.dart';
 import 'document_reader_surface.dart';
 import 'progress_widget.dart';
+import 'pdf_page_dialogs.dart';
+import 'package:anx_reader/models/pdf_page_numbering.dart';
 import 'reader_settings_scroll_view.dart';
 import 'package:anx_reader/models/reader_progress.dart';
 
@@ -171,8 +174,11 @@ class DocumentReflowReaderState extends State<DocumentReflowReader> {
   void openToolsMenu() => _openMenu('tools');
   Future<void> readerAction(String action) => _action(action);
   Widget progressPanel() => ListenableBuilder(
-      listenable: _panels,
+      listenable: Listenable.merge([_panels, _pdfNumbering]),
       builder: (context, _) => ReadingProgressControls(
+          currentPageLabel: _pdfNumbering?.value.hasLabels == true
+              ? _pdfNumbering?.value.labelAt((_navigationPage ?? 0) + 1)
+              : null,
           progress: ReaderProgress(
               chapterTitle: chapter,
               currentChapter: 1,
@@ -633,7 +639,21 @@ class DocumentReflowReaderState extends State<DocumentReflowReader> {
         : _readingController.text;
   }
 
+  ValueNotifier<PdfPageNumbering>? get _pdfNumbering {
+    final player = epubPlayerKey.currentState;
+    return player?.isPdfDocument == true ? player!.pdfNumbering : null;
+  }
+
   Future<void> _jumpToPage() async {
+    final numbering = _pdfNumbering?.value;
+    if (numbering != null) {
+      final target = await showPdfPageJump(context,
+          numbering: numbering,
+          page: (_navigationPage ?? 0) + 1,
+          total: _total);
+      if (mounted && target != null) await goToPage(target - 1);
+      return;
+    }
     final input = TextEditingController(text: '${(_navigationPage ?? 0) + 1}');
     final target = await showReaderDialog<int>(
         context: context,
@@ -1495,7 +1515,16 @@ class DocumentReflowReaderState extends State<DocumentReflowReader> {
                 message: t('跳转原书页码', 'Go to original page'),
                 child: TextButton(
                     onPressed: _busy || _total == 0 ? null : _jumpToPage,
-                    child: Text('${(_navigationPage ?? 0) + 1} / $_total'))),
+                    child: ListenableBuilder(
+                      listenable: Listenable.merge([_pdfNumbering]),
+                      builder: (context, _) {
+                        final page = (_navigationPage ?? 0) + 1;
+                        final numbering = _pdfNumbering?.value;
+                        return Text(numbering?.hasLabels == true
+                            ? numbering!.labelAt(page)
+                            : '$page / $_total');
+                      },
+                    ))),
             IconButton(
                 key: const ValueKey('reflow-next'),
                 iconSize: 36,
@@ -1557,7 +1586,7 @@ class _ReflowTextController extends TextEditingController {
         final anchor = DocumentReflowAnchor.parse(note.cfi);
         if (anchor != null &&
             anchor.matches(page!) &&
-            (note.type == 'highlight' || note.type == 'underline')) {
+            BookNoteDao.textMarkTypes.contains(note.type)) {
           marks.add((anchor, note));
         }
       }
@@ -1613,13 +1642,19 @@ class _ReflowTextController extends TextEditingController {
 
   TextStyle _styleAt(int offset, List<(DocumentReflowAnchor, BookNote)> marks) {
     Color? background, underline;
+    TextDecorationStyle? lineStyle;
     for (final (anchor, note) in marks) {
       if (offset < anchor.start || offset >= anchor.end) continue;
       final color = Color(
           int.tryParse('ff${note.color.replaceFirst('#', '')}', radix: 16) ??
               0xffffff00);
       if (note.type == 'highlight') background = color.withValues(alpha: .35);
-      if (note.type == 'underline') underline = color;
+      if (note.type == 'underline' || note.type == 'squiggly') {
+        underline = color;
+        lineStyle = note.type == 'squiggly'
+            ? TextDecorationStyle.wavy
+            : TextDecorationStyle.solid;
+      }
     }
     final range = _narrationRange;
     if (range != null && offset >= range.start && offset < range.end) {
@@ -1629,6 +1664,7 @@ class _ReflowTextController extends TextEditingController {
     return TextStyle(
         backgroundColor: background,
         decoration: underline == null ? null : TextDecoration.underline,
+        decorationStyle: lineStyle,
         decorationColor: underline);
   }
 }

@@ -11,6 +11,16 @@ import 'package:flutter/material.dart';
 class ChapterSplitRulesPage extends StatefulWidget {
   const ChapterSplitRulesPage({super.key});
 
+  static Future<bool> addRule(BuildContext context,
+      {Widget editor = const ChapterSplitRuleEditorPage()}) async {
+    final rule = await Navigator.of(context).push<ChapterSplitRule>(
+      MaterialPageRoute(builder: (_) => editor),
+    );
+    if (rule == null) return false;
+    Prefs().saveCustomChapterSplitRule(rule);
+    return true;
+  }
+
   @override
   State<ChapterSplitRulesPage> createState() => _ChapterSplitRulesPageState();
 }
@@ -56,18 +66,9 @@ class _ChapterSplitRulesPageState extends State<ChapterSplitRulesPage> {
   }
 
   Future<void> _onAddRule() async {
-    final rule = await Navigator.of(context).push<ChapterSplitRule>(
-      MaterialPageRoute(
-        builder: (context) => const ChapterSplitRuleEditorPage(),
-      ),
-    );
-
-    if (rule == null) {
-      return;
+    if (await ChapterSplitRulesPage.addRule(context) && mounted) {
+      await _refreshRules();
     }
-
-    Prefs().saveCustomChapterSplitRule(rule);
-    await _refreshRules();
   }
 
   Future<void> _onEditRule(ChapterSplitRule rule) async {
@@ -302,6 +303,7 @@ class _ChapterSplitRulesPageState extends State<ChapterSplitRulesPage> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: OutlinedButton.icon(
+              key: const ValueKey('chapter-split-add-rule'),
               onPressed: _onAddRule,
               icon: const Icon(Icons.add_circle_outline),
               label: Text(L10n.of(context).addCustomRule),
@@ -507,6 +509,7 @@ class _ChapterSplitRuleEditorPageState
             children: [
               Expanded(
                 child: CheckboxListTile(
+                  key: const ValueKey('chapter-split-rule-case-sensitive'),
                   value: _caseSensitive,
                   onChanged: _onToggleCaseSensitive,
                   title: Text(L10n.of(context).caseSensitive),
@@ -517,6 +520,7 @@ class _ChapterSplitRuleEditorPageState
               const SizedBox(width: 12),
               Expanded(
                 child: CheckboxListTile(
+                  key: const ValueKey('chapter-split-rule-multi-line'),
                   value: _multiLine,
                   onChanged: _onToggleMultiLine,
                   title: Text(L10n.of(context).multiLine),

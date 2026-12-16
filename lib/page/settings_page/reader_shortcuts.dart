@@ -8,17 +8,20 @@ import 'package:flutter/services.dart';
 import 'package:anx_reader/widgets/settings/settings_section.dart';
 
 class ReaderShortcutsSettings extends StatefulWidget {
-  const ReaderShortcutsSettings({super.key});
+  const ReaderShortcutsSettings({super.key, this.bookKey});
+
+  final String? bookKey;
   @override
   State<ReaderShortcutsSettings> createState() =>
       _ReaderShortcutsSettingsState();
 }
 
 class _ReaderShortcutsSettingsState extends State<ReaderShortcutsSettings> {
-  late ReaderShortcuts shortcuts = Prefs().readerShortcuts;
+  Prefs get _stylePrefs => Prefs.forReading(widget.bookKey);
+  late ReaderShortcuts shortcuts = _stylePrefs.readerShortcuts;
   String t(String zh, String en) => ModuStrings.text(context, zh, en);
   void save() {
-    Prefs().readerShortcuts = shortcuts;
+    _stylePrefs.readerShortcuts = shortcuts;
     epubPlayerKey.currentState?.changeStyle(null);
     setState(() {});
   }
@@ -75,6 +78,7 @@ class _ReaderShortcutsSettingsState extends State<ReaderShortcutsSettings> {
                   "Select an action, then press a key to bind it."))),
           for (final action in ReaderAction.values)
             SettingsSection.content(
+                key: ValueKey('shortcut-${action.name}'),
                 title: Text(t(action.zh, action.en)),
                 child: Wrap(spacing: 8, runSpacing: 4, children: [
                   for (final key in shortcuts.bindings[action]!)
@@ -91,6 +95,7 @@ class _ReaderShortcutsSettingsState extends State<ReaderShortcutsSettings> {
                         onPressed: () => add(action)),
                 ])),
           TextButton(
+              key: const ValueKey('shortcut-reset'),
               onPressed: () async {
                 final confirmed = await showDialog<bool>(
                     context: context,

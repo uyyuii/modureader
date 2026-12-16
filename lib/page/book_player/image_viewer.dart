@@ -16,6 +16,24 @@ class ImageGalleryIndex {
   final int count;
   final int initialIndex;
   const ImageGalleryIndex(this.count, this.initialIndex);
+
+  factory ImageGalleryIndex.fromBridge(Object? value) {
+    if (value is Map) {
+      final count = value['count'], index = value['initialIndex'];
+      // WKWebView can return integer-valued JavaScript numbers as doubles.
+      if (count is num &&
+          index is num &&
+          count >= 1 &&
+          count <= 9007199254740991 &&
+          count == count.truncateToDouble() &&
+          index >= 0 &&
+          index < count &&
+          index == index.truncateToDouble()) {
+        return ImageGalleryIndex(count.toInt(), index.toInt());
+      }
+    }
+    throw const FormatException('Invalid gallery index');
+  }
 }
 
 class ImageViewer extends StatefulWidget {
@@ -36,6 +54,8 @@ class ImageViewer extends StatefulWidget {
 }
 
 class _ImageViewerState extends State<ImageViewer> {
+  // Move the visible image into PageView without losing its decoded frame or zoom.
+  final _initialPageKey = GlobalKey();
   PageController? _pages;
   ImageGalleryIndex? _index;
   int _current = 0;
@@ -81,7 +101,10 @@ class _ImageViewerState extends State<ImageViewer> {
       body: Stack(children: [
         if (index == null)
           _GalleryPage(
-              bookName: widget.bookName, load: () async => widget.image)
+            key: _initialPageKey,
+            bookName: widget.bookName,
+            load: () async => widget.image,
+          )
         else
           PhotoViewGestureDetectorScope(
             axis: Axis.horizontal,
@@ -90,7 +113,9 @@ class _ImageViewerState extends State<ImageViewer> {
               itemCount: index.count,
               onPageChanged: (value) => setState(() => _current = value),
               itemBuilder: (context, position) => _GalleryPage(
-                key: ValueKey(position),
+                key: position == index.initialIndex
+                    ? _initialPageKey
+                    : ValueKey(position),
                 bookName: widget.bookName,
                 load: () async => position == index.initialIndex
                     ? widget.image

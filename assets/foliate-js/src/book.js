@@ -1,4 +1,5 @@
-console.log('book.js')
+import { chapterTextWindow, characterOffsetOf } from './character-offset.js'
+
 console.log('AnxUA', navigator.userAgent)
 
 import './view.js'
@@ -359,7 +360,12 @@ const isFBZ = ({ name, type }) =>
 
 const loadBook = async file => {
   let book
-  if (file.isDirectory) {
+  if (typeof file === 'string') {
+    isPdf = true
+    const { makePDF } = await import('./pdf.js')
+    book = await makePDF(file, { metadataOnly: importing, readerPlatform: style?.readerPlatform })
+  }
+  else if (file.isDirectory) {
     const loader = await makeDirectoryLoader(file)
     const { EPUB } = await import('./epub.js')
     book = await new EPUB(loader).init()
@@ -452,7 +458,7 @@ const getCSS = ({ fontSize,
   eInkMode,
   eInkDisableAnimations,
   textSpacingTrim
-}) => {
+}, { nativeHyphens = false } = {}) => {
 
   const { faces: fontFaces, family: fontFamily } = readerFontCSS({
     fontName, fontPath, englishFontName, englishFontPath,
@@ -475,6 +481,10 @@ const getCSS = ({ fontSize,
   const fontFamilyCSS = bookFont ? '' : fontFamily
 
   const writingModeCSS = writingMode === 'auto' ? '' : `writing-mode: ${writingMode} !important;`
+  const readerLayout = !useBookStyles && !customCSSEnabled && !isPdf
+  const alignment = textAlign === 'auto' ? 'justify' : textAlign
+  const autoHyphenate = hyphenate && readerLayout && !writingMode?.startsWith('vertical') &&
+    alignment === 'justify'
 
   // Custom CSS is injected at the end of getCSS(). When it is enabled, drop
   // !important from the typography controls so user rules can actually win;
@@ -512,7 +522,8 @@ const getCSS = ({ fontSize,
     }
 
     html {
-        --modu-align-pages: ${useBookStyles || customCSSEnabled || isPdf ? 0 : 1};
+        --modu-align-pages: ${readerLayout ? 1 : 0};
+        --modu-english-hyphens: ${autoHyphenate ? 1 : 0};
         ${publisherFontScale ? `--modu-publisher-font-scale: ${publisherFontScale};` : ''}
         ${writingModeCSS}
         color: var(--modu-reader-font-color, ${fontColor}) !important;
@@ -601,16 +612,28 @@ const getCSS = ({ fontSize,
         ${bookAlign || textAlign === 'auto' ? '' : `text-align: ${textAlign};`}
         ${bookAlign || textIndent < 0 ? '' : 'text-indent: ' + textIndent + 'em' + userOverride + ';'}
         ${useBookStyles ? '' : `word-spacing: ${wordSpacing}px${userOverride};`}
-        -webkit-hyphens: ${hyphenate ? 'auto' : 'manual'};
-        hyphens: ${hyphenate ? 'auto' : 'manual'};
+        ${nativeHyphens ? `
+        -webkit-hyphens: auto;
+        hyphens: auto;
         -webkit-hyphenate-limit-before: 3;
         -webkit-hyphenate-limit-after: 2;
         -webkit-hyphenate-limit-lines: 2;
+        ` : useBookStyles ? '' : '-webkit-hyphens: manual; hyphens: manual;'}
         hanging-punctuation: allow-end last;
         ${useBookStyles ? '' : 'widows: 1; orphans: 1;'}
         ${bodySpacing ? '' : `margin-block-start: ${paragraphSpacing / 2}em${userOverride};`}
         ${bodySpacing ? '' : `margin-block-end: ${paragraphSpacing / 2}em${userOverride};`}
     }
+
+    ${autoHyphenate ? `
+    modu-page-run[data-modu-hyphen] {
+        -webkit-hyphens: auto;
+        hyphens: auto;
+        hyphenate-limit-chars: 10 4 4;
+        -webkit-hyphenate-limit-before: 4;
+        -webkit-hyphenate-limit-after: 4;
+    }
+    ` : ''}
 
     ${cssKeep.autoFitTables === true ? `
     /* Reeden-style wide-table adaptation: keep tables inside the page width. */
@@ -897,7 +920,7 @@ const replaceFootnote = (view, sourceFontSize) => {
   // only a fallback for a reference without a measurable source document.
   const noteSizePx = sourceFontSize > 0
     ? sourceFontSize * .8 : footNoteStyle.fontSize * 16
-  const css = getCSS(footNoteStyle) + `
+  const css = getCSS(footNoteStyle, { nativeHyphens: true }) + `
     html { font-size: ${noteSizePx}px !important; }
   `
   renderer.setStyles(css + footnoteLayoutCSS)
@@ -1037,14 +1060,21 @@ class Reader {
       const opts = { color, writingMode: this.view.renderer.writingMode }
       if (type === 'highlight') draw(Overlayer.highlight, { ...opts })
       else if (type === 'underline') draw(Overlayer.underline, { ...opts })
+      else if (type === 'squiggly') draw(Overlayer.squiggly, opts)
     })
 
+    view.quickDeleteTarget = value => {
+      if (!style.doubleClickDeleteMark || quickMarkEnabled) return
+      const mark = this.annotationsByValue.get(value)
+      if (mark?.id && !mark.hasReaderNote && ['highlight', 'underline', 'squiggly'].includes(mark.type))
+        return mark
+    }
     view.addEventListener('show-annotation', e => {
       const annotation = this.annotationsByValue.get(e.detail.value)
       const pos = getPosition(e.detail.range)
       if (window.getSelection()?.toString()) return
       const contextText = buildRangeContextText(e.detail.range)
-      onAnnotationClick({ annotation, pos, contextText })
+      onAnnotationClick({ annotation, pos, contextText, quickDelete: e.detail.quickDelete === true })
     })
     view.addEventListener('external-link', e => {
       e.preventDefault()
@@ -1432,6 +1462,65 @@ class Reader {
     return this.#doc.body.textContent
   }
 
+  // Character offset of the live reading position inside the current chapter.
+  activeDocument = () => {
+    const range = this.view?.lastLocation?.range
+    const owner = range?.startContainer?.ownerDocument
+    if (owner?.body) return owner
+    return this.#doc ?? null
+  }
+
+  getCharacterOffset = () => {
+    const doc = this.activeDocument()
+    const range = this.view?.lastLocation?.range
+    if (!doc?.body || !range) return null
+    return characterOffsetOf(doc.body, range.startContainer, range.startOffset)
+  }
+
+  getChapterSegments = async (options = {}) => {
+    const target = options?.href
+    let doc = this.activeDocument()
+    let href = null
+    if (target) {
+      const resolved = await this.view?.resolveNavigation?.(target)
+      if (!resolved || resolved.index == null) return null
+      const section = this.view.book?.sections?.[resolved.index]
+      if (!section?.createDocument) return null
+      doc = await section.createDocument()
+      href = target
+    } else {
+      href = this.view?.lastLocation?.tocItem?.href ?? ''
+    }
+    if (!doc?.body) return null
+    return {
+      href,
+      ...chapterTextWindow(doc.body.textContent ?? '', {
+        from: options?.from,
+        maxCharacters: options?.maxCharacters,
+        offset: target ? null : this.getCharacterOffset(),
+      }),
+    }
+  }
+
+  getTocEntries = () => {
+    const flat = []
+    const walk = (items, depth) => {
+      for (const item of items ?? []) {
+        if (flat.length >= 2000) return
+        if (item?.href) {
+          flat.push({
+            href: item.href,
+            title: item.label ?? '',
+            depth: Math.min(depth, 16),
+          })
+        }
+        walk(item?.subitems, depth + 1)
+      }
+    }
+    walk(this.view?.book?.toc, 1)
+    return flat
+  }
+
   getChapterContentByHref = async (target, options = {}) => {
     if (!target) return ''
     if (!this.view?.book?.sections) return ''
@@ -1686,7 +1775,9 @@ class Reader {
 const open = async (file, cfi) => {
   // Metadata extraction must not wait for an offscreen reader to paginate.
   if (importing) {
-    await getMetadata(await loadBook(file), urlParams.get('inspectDocumentOnImport') === 'true')
+    const started = Date.now()
+    const book = await loadBook(file)
+    await getMetadata(book, urlParams.get('inspectDocumentOnImport') === 'true', Date.now() - started)
     return
   }
   const reader = new Reader()
@@ -1788,7 +1879,7 @@ const setStyle = (oldStyle) => {
   }
   applyVerticalPageChrome(reader.view.renderer, style)
   reader.view.renderer.setAttribute('background-color', style.backgroundColor)
-  reader.view.renderer.setPdfNightMode?.(style.readingNightMode === true)
+  reader.view.renderer.setPdfNightMode?.(style.readingNightMode === true, style.backgroundColor, style.fontColor)
   reader.view.renderer.setAttribute('bgimg-url', style.backgroundImage)
   reader.view.renderer.setAttribute('bgimg-blur', style.bgimgBlur ?? 0)
   reader.view.renderer.setAttribute('bgimg-opacity', style.bgimgOpacity ?? 1)
@@ -1904,7 +1995,8 @@ const onSetToc = () => {
   callFlutter('onSetProgressChapters', reader.view.getProgressChapters())
 }
 
-const getMetadata = async (book, inspectDocument = false) => {
+const getMetadata = async (book, inspectDocument = false, parseMs = 0) => {
+  const started = Date.now()
   // Run bounded local classification during import, alongside cover decoding.
   // Normal reading and cover-only restoration never initiate this work.
   const documentMode = inspectDocument ? detectDocumentReadingMode(book) : Promise.resolve(null)
@@ -1928,7 +2020,7 @@ const getMetadata = async (book, inspectDocument = false) => {
     // Missing/broken cover does not make a readable book invalid.
     console.warn('Cover unavailable', error)
   } finally { clearTimeout(timer) }
-  await callFlutter('onMetadata', { ...book.metadata, cover,
+  await callFlutter('onMetadata', { ...book.metadata, cover, parseMs, coverMs: Date.now() - started,
     documentReadingMode: await documentMode })
 }
 
@@ -1997,18 +2089,24 @@ window.getDocumentReflowInfo = async (page, config, enabled, imageEpub, hideWate
   if (!active()) throw new DOMException('Document changed', 'AbortError')
   return {...info, region, hideWatermarks}
 }
+window.getPdfPageNumbering = async () => {
+  const book = reader?.view?.book
+  return await book?.detectPageNumbering?.() ?? {}
+}
 window.renderPdfRegion = async request => {
   const book = reader?.view?.book, session = pdfRegionSession
-  const source = request.source === 'epub' ? await getEpubImageSource() : book?.regionRenderer
+  const thumbnail = request.source === 'pdf-thumbnail'
+  const source = thumbnail ? book?.thumbnailRenderer
+    : request.source === 'epub' ? await getEpubImageSource() : book?.regionRenderer
   if (!source) throw new Error('PDF region preview unavailable')
-  const result = await source.render(request)
+  const result = await source.render(thumbnail ? { page: request.page, width: 160, height: 220 } : request)
   const dataUrl = await new Promise((resolve, reject) => {
     const fileReader = new FileReader()
     fileReader.onload = () => resolve(fileReader.result)
     fileReader.onerror = () => reject(fileReader.error)
     fileReader.readAsDataURL(result.blob)
   })
-  if (session !== pdfRegionSession || book !== reader?.view?.book)
+  if ((!thumbnail && session !== pdfRegionSession) || book !== reader?.view?.book)
     throw new DOMException('PDF preview closed', 'AbortError')
   return { dataUrl, page: result.page, width: result.width, height: result.height,
     ...(result.cropDetection ? {cropDetection:result.cropDetection} : {}) }
@@ -2324,6 +2422,20 @@ window.previousContent = (count = 2000) => reader.getPreviousContent(count)
 
 window.getChapterContentByHref = async (href, opts) =>
   reader.getChapterContentByHref(href, opts)
+
+window.getChapterSegments = (opts) => reader.getChapterSegments(opts)
+
+window.getCharacterOffset = () => reader.getCharacterOffset()
+// Called only for an explicitly enabled reading reminder. Keep the excerpt
+// inside the host until the reader chooses to launch a plugin action.
+window.getReadingExcerpt = () => {
+  const location = reader.view.lastLocation
+  const text = location?.range?.toString() ?? ''
+  return { cfi: location?.cfi, text: text.slice(-8000),
+    offset: (reader.getCharacterOffset() ?? 0) + Math.max(0, text.length - 8000) }
+}
+
+window.getTocEntries = () => reader.getTocEntries()
 
 // window.convertChinese = (mode) => reader.convertChinese(mode)
 
@@ -2717,15 +2829,22 @@ if (window.__engineStart) {
 }
 
 const fetchStarted = performance.now()
-fetch(url)
-  .then(res => {
-    if (!res.ok) throw new Error(`Book request failed: HTTP ${res.status}`)
-    return res.blob()
-  })
-  .then(blob => {
-    markLoad('book_fetch', performance.now() - fetchStarted)
-    return open(new File([blob], new URL(url, window.location.origin).pathname), initialCfi)
-  })
+const openSource = async () => {
+  const source = new URL(url, window.location.origin)
+  // Only local, capability-backed PDFs are eligible for HTTP range reads.
+  if (source.origin === window.location.origin && /^\/book\/[0-9a-f]{64}\.pdf$/.test(source.pathname)) {
+    const started = performance.now()
+    const pending = open(source.href, initialCfi)
+    markLoad('book_fetch', performance.now() - started)
+    return pending
+  }
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(`Book request failed: HTTP ${res.status}`)
+  const blob = await res.blob()
+  markLoad('book_fetch', performance.now() - fetchStarted)
+  return open(new File([blob], source.pathname), initialCfi)
+}
+openSource()
   .catch(async e => {
     if (importing) await callFlutter('onImportError', { name: e.name, message: e.message })
     else await callFlutter('onReaderLoadError', { name: e.name })

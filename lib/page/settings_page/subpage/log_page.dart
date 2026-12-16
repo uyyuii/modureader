@@ -48,12 +48,14 @@ class _LogPageState extends State<LogPage> {
         title: Text(L10n.of(context).settingsAdvancedLog),
         actions: [
           IconButton(
+            key: const ValueKey('log-refresh'),
             icon: const Icon(Icons.refresh),
             onPressed: () {
               initData();
             },
           ),
           PopupMenuButton<_LogAction>(
+            key: const ValueKey('log-menu'),
             popUpAnimationStyle: AppMotion.style,
             onSelected: (action) {
               switch (action) {

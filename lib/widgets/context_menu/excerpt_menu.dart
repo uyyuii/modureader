@@ -37,6 +37,7 @@ class ExcerptMenu extends StatefulWidget {
   final ValueChanged<bool>? onDeletionVisibilityChanged;
   final BookNoteDao? dao;
   final Future<void> Function(String cfi)? removeAnnotation;
+  final Future<void> Function(BookNote note)? renderAnnotation;
   final Function() onClose;
   final bool footnote;
   final bool allowAnnotations;
@@ -62,6 +63,7 @@ class ExcerptMenu extends StatefulWidget {
     this.onDeletionVisibilityChanged,
     this.dao,
     this.removeAnnotation,
+    this.renderAnnotation,
     required this.onClose,
     required this.footnote,
     this.allowAnnotations = true,
@@ -225,7 +227,7 @@ class ExcerptMenuState extends State<ExcerptMenu> {
         continue; // A remotely deleted or merged mark is no longer a target.
       }
       if (_bookId != null && note.bookId != _bookId) continue;
-      if (note.type != 'highlight' && note.type != 'underline') continue;
+      if (!BookNoteDao.textMarkTypes.contains(note.type)) continue;
       targets[id] = note;
       // Old imports/syncs may contain multiple records for the same range.
       // Include them in the confirmation instead of leaving a hidden copy
@@ -233,7 +235,7 @@ class ExcerptMenuState extends State<ExcerptMenu> {
       for (final duplicate
           in await _dao.selectBookNoteByCfiAndBookId(note.cfi, note.bookId)) {
         if (duplicate.id != null &&
-            (duplicate.type == 'highlight' || duplicate.type == 'underline')) {
+            BookNoteDao.textMarkTypes.contains(duplicate.type)) {
           targets[duplicate.id!] = duplicate;
         }
       }
@@ -350,6 +352,19 @@ class ExcerptMenuState extends State<ExcerptMenu> {
     }
   }
 
+  Future<void> markFromShortcut(String type) async {
+    if (_saving || _deleting || !widget.allowAnnotations) return;
+    if (noteId != null && _currentNote?.type == type) return;
+    await onTypeSelected(type);
+    if (mounted && _currentNote?.type == type) {
+      AnxToast.show(switch (type) {
+        'highlight' => L10n.of(context).contextMenuHighlight,
+        'underline' => L10n.of(context).contextMenuUnderline,
+        _ => ModuStrings.text(context, '波浪线', 'Wavy underline'),
+      });
+    }
+  }
+
   Future<void> onTypeSelected(String type) async {
     if (!widget.allowAnnotations) return;
     if (_saving || _deleting) return;
@@ -364,7 +379,11 @@ class ExcerptMenuState extends State<ExcerptMenu> {
     }
     try {
       final bookNote = await _persistNote(type: type);
-      await epubPlayerKey.currentState!.addAnnotation(bookNote);
+      if (widget.renderAnnotation != null) {
+        await widget.renderAnnotation!(bookNote);
+      } else {
+        await epubPlayerKey.currentState?.addAnnotation(bookNote);
+      }
     } on NoteConflictException {
       if (mounted) {
         AnxToast.show(NoteConflictException.message(

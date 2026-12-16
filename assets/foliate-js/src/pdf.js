@@ -3,6 +3,7 @@ import { createPdfAnalysis } from './document-analysis.js'
 import { PageResourceCache, boundedRenderScale } from './page-resource-cache.js'
 import { createPdfRegionRenderer, createDocumentCanvas, encodeDocumentCanvas } from './pdf-region-renderer.js'
 import { extractPdfText } from './document-text-extraction.js'
+import { detectPdfPageNumbering } from './pdf-page-numbering.js'
 
 const compatiblePDFCSS = css => globalThis.CSS?.supports?.('selector(:is(*))')
   ? css : css.replace(/:is\(/g, ':-webkit-any(')
@@ -590,9 +591,24 @@ const makeTOCItem = item => ({
     subitems: item.items.length ? item.items.map(makeTOCItem) : null,
 })
 
-export const makePDF = async file => {
-    const data = new Uint8Array(await file.arrayBuffer())
-    const pdf = await pdfjsLib.getDocument({ data }).promise
+export const makePDF = async (file, { metadataOnly = false, readerPlatform } = {}) => {
+    const source = typeof file === 'string'
+        ? { url: file, disableStream: true, disableAutoFetch: true, rangeChunkSize: 256 * 1024 }
+        : { data: new Uint8Array(await file.arrayBuffer()) }
+    const task = pdfjsLib.getDocument(source)
+    let pdf, info, outline
+    try {
+        pdf = await task.promise
+        info = (await pdf.getMetadata())?.info
+        if (!metadataOnly) outline = await pdf.getOutline()
+    } catch (error) {
+        // Some ArkWeb builds reject PDF.js fetches but accept a plain same-origin GET.
+        if (readerPlatform !== 'ohos' || !source.url || error?.message !== 'Failed to fetch') throw error
+        await task.destroy()
+        const response = await fetch(source.url)
+        if (!response.ok) throw new Error(`Book request failed: HTTP ${response.status}`)
+        return makePDF(response, { metadataOnly })
+    }
 
     const book = { rendition: { layout: 'pre-paginated' } }
     book.documentAnalysis = createPdfAnalysis(pdf, pdfjsLib.OPS)
@@ -605,14 +621,15 @@ export const makePDF = async file => {
         highResolution: true,
     })
     book.cropRegionRenderer = createPdfRegionRenderer(pdf)
+    book.thumbnailRenderer = createPdfRegionRenderer(pdf)
 
-    const info = (await pdf.getMetadata())?.info
     book.metadata = {
         title: info?.Title,
         author: info?.Author,
     }
 
-    const outline = await pdf.getOutline()
+    book.getCover = async () => renderPage(await pdf.getPage(1), true)
+    if (metadataOnly) return book
     book.indexToc = Array.from({ length: pdf.numPages }, (_, i) => ({
         id: `page-${i + 1}`, label: `第 ${i + 1} 页`, href: `pdf-page:${i}`,
     }))
@@ -649,6 +666,7 @@ export const makePDF = async file => {
         book.readingRegionRenderer.clear()
         book.scrollRegionRenderer.clear()
         book.cropRegionRenderer.clear()
+        book.thumbnailRenderer.clear()
     }
     book.sections = Array.from({ length: pdf.numPages }).map((_, i) => ({
         id: i,
@@ -696,7 +714,6 @@ export const makePDF = async file => {
         return [index, null]
     }
     book.getTOCFragment = doc => doc.documentElement
-    book.getCover = async () => renderPage(await pdf.getPage(1), true)
     // PDF outline destinations may be named or indirect references, not section
     // hrefs. Resolve them once so the synchronous reader TOC has real positions.
     const locateTOC = async items => {
@@ -714,5 +731,11 @@ export const makePDF = async file => {
         }
     }
     await locateTOC(book.toc)
+    let numbering
+    book.detectPageNumbering = () => {
+        const generation = resourceGeneration
+        return numbering ??= detectPdfPageNumbering(pdf,
+            outline?.length ? book.toc : [], () => generation === resourceGeneration)
+    }
     return book
 }

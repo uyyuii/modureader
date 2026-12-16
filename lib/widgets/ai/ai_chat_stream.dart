@@ -1,4 +1,8 @@
 import 'package:anx_reader/widgets/reading_page/reader_menu_appearance.dart';
+import 'package:anx_reader/widgets/reading_page/popup_output.dart';
+import 'package:anx_reader/widgets/reading_page/reader_popup.dart';
+import 'package:anx_reader/widgets/reading_page/adjustable_reader_popup.dart';
+import 'package:anx_reader/widgets/settings/popup_output_tile.dart';
 import 'package:anx_reader/utils/app_motion.dart';
 import 'dart:async';
 import 'package:anx_reader/service/ai/answer_presentation.dart';
@@ -200,6 +204,12 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
   }
 
   double _fontSize = 14.0;
+
+  bool get _compactPopup =>
+      context.findAncestorWidgetOfExactType<ReaderPopup>() != null ||
+      context.findAncestorWidgetOfExactType<AdjustableReaderPopup>() != null;
+
+  bool get _usesPopupOutput => widget.embedded || _compactPopup;
   String? _readerSourceText;
   String? _lastSubmittedSkillId;
   String? _lastSubmittedSourceText;
@@ -1023,6 +1033,13 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
         offset.dy + size.height + 1,
       ),
       items: [
+        if (_usesPopupOutput)
+          PopupMenuItem(
+            onTap: () => showPopupOutputSettings(context),
+            child: Text(ModuStrings.text(
+                context, '弹窗输出字体与字号', 'Popup result font and size')),
+          )
+        else
         PopupMenuItem(
           enabled: false,
           padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -1778,14 +1795,20 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
       switch (entry.type) {
         case ParsedReasoningEntryType.reply:
           if (entry.text != null && entry.text!.trim().isNotEmpty) {
-            widgets.add(
-              StyledMarkdown(
+            Widget reply(TextStyle style) {
+              final size = style.fontSize ?? fontSize;
+              return StyledMarkdown(
                 key: firstReply ? replyStartKey : null,
                 data: entry.text!,
                 selectable: true,
-                fontSize: fontSize,
-              ),
-            );
+                fontFamily: style.fontFamily,
+                fontSize: size,
+              );
+            }
+
+            widgets.add(_usesPopupOutput
+                ? PopupOutput(builder: reply)
+                : reply(const TextStyle()));
             firstReply = false;
           }
           break;
