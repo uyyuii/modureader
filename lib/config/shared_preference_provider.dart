@@ -208,6 +208,9 @@ class Prefs extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// This fork has no book-file sync switch; imported files stay local.
+  bool get readingDataOnly => false;
+
   bool get wereadEnabled => prefs.getBool('wereadEnabled') ?? false;
   String get wereadApiKey => prefs.getString('wereadApiKey') ?? '';
 
