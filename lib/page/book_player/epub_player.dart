@@ -949,7 +949,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
         readerShortcuts: ${jsonEncode(Prefs().readerShortcuts.actions(ctrlBrackets: Prefs().keyboardShortcutTurnPage))},
         tapOnlyPageTurn: ${Prefs().tapOnlyPageTurn},
         longPressSelectParagraph: ${Prefs().longPressSelectParagraph},
-        doubleClickDeleteMark: ${Prefs().doubleClickDeleteMark},
+        doubleClickDeleteMark: ${stylePrefs.doubleClickDeleteMark},
         selectionLocale: ${jsonEncode(Prefs().effectiveLocale.toLanguageTag())},
         selectionSafeInsets: ${jsonEncode(_selectionSafeInsets)},
         scrollPagePercent: ${stylePrefs.scrollPagePercent},
@@ -2460,7 +2460,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
           int id = annotation['annotation']['id'];
           String cfi = annotation['annotation']['value'];
           if (annotation['quickDelete'] == true &&
-              Prefs().doubleClickDeleteMark &&
+              stylePrefs.doubleClickDeleteMark &&
               !quickMarkEnabled &&
               id > 0 &&
               cfi.isNotEmpty) {
