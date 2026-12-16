@@ -485,6 +485,10 @@ const getCSS = ({ fontSize,
   const alignment = textAlign === 'auto' ? 'justify' : textAlign
   const autoHyphenate = hyphenate && readerLayout && !writingMode?.startsWith('vertical') &&
     alignment === 'justify'
+  // "auto" alignment used to force justified prose. Keep both-end alignment
+  // for unstyled paragraphs, but leave any authored text-align rule in charge.
+  const autoJustify = textAlign === 'auto' && !bookAlign && !customCSSEnabled && !isPdf &&
+    !writingMode?.startsWith('vertical')
 
   // Custom CSS is injected at the end of getCSS(). When it is enabled, drop
   // !important from the typography controls so user rules can actually win;
@@ -624,6 +628,14 @@ const getCSS = ({ fontSize,
         ${bodySpacing ? '' : `margin-block-start: ${paragraphSpacing / 2}em${userOverride};`}
         ${bodySpacing ? '' : `margin-block-end: ${paragraphSpacing / 2}em${userOverride};`}
     }
+
+    ${autoJustify ? `
+    /* Zero specificity: only paragraphs the publisher left unaligned inherit
+       this; any book/reader rule that sets text-align still wins. */
+    ${(globalThis.CSS?.supports?.('selector(:where(*))') ?? true) ? ':where(body)' : 'body'} {
+        text-align: justify;
+    }
+    ` : ''}
 
     ${autoHyphenate ? `
     modu-page-run[data-modu-hyphen] {
