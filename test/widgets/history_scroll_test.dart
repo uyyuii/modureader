@@ -42,7 +42,11 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await Prefs().initPrefs();
-    Prefs().statisticsDashboardTiles = [StatisticsDashboardTileType.totalTime];
+    Prefs().statisticsDashboardTiles = [
+      StatisticsDashboardTileType.totalTime,
+      StatisticsDashboardTileType.periodSummary,
+      StatisticsDashboardTileType.readingChart,
+    ];
   });
 
   for (final count in [1, 3, 40]) {

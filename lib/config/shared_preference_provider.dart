@@ -436,6 +436,8 @@ class Prefs extends ChangeNotifier {
       'chapterSplitSelectedRuleId';
   static const String _chapterSplitCustomRulesKey = 'chapterSplitCustomRules';
   static const String _statisticsDashboardTilesKey = 'statisticsDashboardTiles';
+  static const String _statisticsDashboardTilesMigratedKey =
+      'statisticsDashboardTilesCardsMigrated';
   static const String _enabledAiToolsKey = 'enabledAiTools';
   static const String _userPromptsKey = 'userPrompts';
   static const String _pluginStateKey = 'pluginState';
@@ -989,11 +991,15 @@ class Prefs extends ChangeNotifier {
   List<StatisticsDashboardTileType> get statisticsDashboardTiles {
     final stored = prefs.getStringList(_statisticsDashboardTilesKey);
     if (stored == null || stored.isEmpty) {
+      // Fresh install: the default layout already contains every card.
+      if (!(prefs.getBool(_statisticsDashboardTilesMigratedKey) ?? false)) {
+        prefs.setBool(_statisticsDashboardTilesMigratedKey, true);
+      }
       return List<StatisticsDashboardTileType>.from(
         defaultStatisticsDashboardTiles,
       );
     }
-    final mapped = stored
+    var mapped = stored
         .map(_statisticsDashboardTileFromName)
         .whereType<StatisticsDashboardTileType>()
         .toList();
@@ -1001,6 +1007,25 @@ class Prefs extends ChangeNotifier {
       return List<StatisticsDashboardTileType>.from(
         defaultStatisticsDashboardTiles,
       );
+    }
+    if (!(prefs.getBool(_statisticsDashboardTilesMigratedKey) ?? false)) {
+      // Layouts saved before the footprint calendar and reading chart became
+      // tiles: append the two cards that used to be fixed below the
+      // dashboard so they stay visible. Runs once, so removing them later
+      // keeps them removed.
+      final updated = List<StatisticsDashboardTileType>.from(mapped);
+      for (final type in const [
+        StatisticsDashboardTileType.readingFootprint,
+        StatisticsDashboardTileType.readingChart,
+      ]) {
+        if (!updated.contains(type)) updated.add(type);
+      }
+      mapped = updated;
+      prefs.setStringList(
+        _statisticsDashboardTilesKey,
+        mapped.map((e) => e.name).toList(),
+      );
+      prefs.setBool(_statisticsDashboardTilesMigratedKey, true);
     }
     return mapped;
   }
@@ -1018,6 +1043,7 @@ class Prefs extends ChangeNotifier {
       _statisticsDashboardTilesKey,
       tiles.map((e) => e.name).toList(),
     );
+    prefs.setBool(_statisticsDashboardTilesMigratedKey, true);
     notifyListeners();
   }
 

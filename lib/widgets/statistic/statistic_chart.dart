@@ -38,11 +38,17 @@ class _StatisticChartState extends ConsumerState<StatisticChart> {
         barGroups: barGroups,
         gridData: const FlGridData(show: false),
         alignment: BarChartAlignment.spaceAround,
-        maxY: widget.readingTime
-                .reduce((value, element) => value > element ? value : element) *
-            1.2,
+        maxY: _maxY,
       ),
     );
+  }
+
+  double get _maxY {
+    if (widget.readingTime.isEmpty) return 1.0;
+    final highest = widget.readingTime
+        .reduce((value, element) => value > element ? value : element);
+    final scaled = highest * 1.2;
+    return scaled < 1.0 ? 1.0 : scaled;
   }
 
   BarTouchData get barTouchData {

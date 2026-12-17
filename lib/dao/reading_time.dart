@@ -390,6 +390,48 @@ class ReadingTimeDao extends BaseDao {
     return result;
   }
 
+  /// 每天每本书的阅读时长（按天、按时长降序聚合），供日历缩略图与统计卡片使用。
+  Future<Map<DateTime, List<Map<Book, int>>>>
+      selectDailyBookReadingTimes() async {
+    final rows = await rawQueryList(
+      '''
+      SELECT DATE(date) AS day, book_id, SUM(reading_time) AS total_time
+      FROM $table
+      WHERE reading_time > 0
+      GROUP BY day, book_id
+      ORDER BY day ASC, total_time DESC
+      ''',
+      mapper: (row) => row,
+    );
+    if (rows.isEmpty) return const {};
+
+    final ids = rows
+        .map((row) => row['book_id'] as int?)
+        .whereType<int>()
+        .toSet()
+        .toList();
+    final books = await bookDao.selectBooksByIds(ids, includeDeleted: true);
+    final bookMap = {for (final book in books) book.id: book};
+
+    final result = <DateTime, List<Map<Book, int>>>{};
+    for (final row in rows) {
+      final dayText = row['day'] as String?;
+      final bookId = row['book_id'] as int?;
+      if (dayText == null || bookId == null) continue;
+      final parsed = DateTime.tryParse(dayText);
+      final book = bookMap[bookId];
+      if (parsed == null || book == null) continue;
+      final day = DateTime(parsed.year, parsed.month, parsed.day);
+      (result[day] ??= <Map<Book, int>>[]).add(
+        {book: row['total_time'] as int? ?? 0},
+      );
+    }
+    for (final list in result.values) {
+      list.sort((a, b) => b.values.first.compareTo(a.values.first));
+    }
+    return result;
+  }
+
   Future<List<Map<Book, int>>> selectBookReadingTimeOfAll() async {
     final rows = await _aggregateByBook();
     return _attachBooks(rows);

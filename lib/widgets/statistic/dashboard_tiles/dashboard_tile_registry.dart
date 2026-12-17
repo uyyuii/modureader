@@ -2,15 +2,21 @@ import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_base
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/tiles/books_total_tile.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/tiles/completion_progress_tile.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/tiles/library_totals_tile.dart';
+import 'package:anx_reader/widgets/statistic/dashboard_tiles/tiles/monthly_summary_tile.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/tiles/notes_total_tile.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/tiles/period_summary_tile.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/tiles/random_highlight_tile.dart';
+import 'package:anx_reader/widgets/statistic/dashboard_tiles/tiles/reading_chart_tile.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/tiles/reading_days_tile.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/tiles/reading_duration_trend_tile.dart';
+import 'package:anx_reader/widgets/statistic/dashboard_tiles/tiles/reading_footprint_tile.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/tiles/reading_streak_tile.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/tiles/continue_reading_tile.dart';
+import 'package:anx_reader/widgets/statistic/dashboard_tiles/tiles/today_reading_tile.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/tiles/top_book_tile.dart';
+import 'package:anx_reader/widgets/statistic/dashboard_tiles/tiles/top_books_tile.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/tiles/total_time_tile.dart';
+import 'package:anx_reader/widgets/statistic/dashboard_tiles/tiles/week_comparison_tile.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/tiles/reading_insight_tile.dart';
 
 /// Types of dashboard tiles that can appear in the statistics dashboard.
@@ -32,6 +38,12 @@ enum StatisticsDashboardTileType {
   weeklyReview,
   dailyReadingAverage,
   mostAnnotatedBooks,
+  readingFootprint,
+  readingChart,
+  todayReading,
+  monthlySummary,
+  weekComparison,
+  topBooksAllTime,
 }
 
 /// Default order for dashboard tiles when the user has not customized the layout.
@@ -45,6 +57,12 @@ const List<StatisticsDashboardTileType> defaultStatisticsDashboardTiles = [
   StatisticsDashboardTileType.completionProgress,
   StatisticsDashboardTileType.readingDurationLast7,
   StatisticsDashboardTileType.readingDurationLast30,
+  StatisticsDashboardTileType.todayReading,
+  StatisticsDashboardTileType.readingFootprint,
+  StatisticsDashboardTileType.readingChart,
+  StatisticsDashboardTileType.monthlySummary,
+  StatisticsDashboardTileType.weekComparison,
+  StatisticsDashboardTileType.topBooksAllTime,
 ];
 
 final Map<StatisticsDashboardTileType, StatisticsDashboardTileBase>
@@ -72,4 +90,10 @@ final Map<StatisticsDashboardTileType, StatisticsDashboardTileBase>
       const ReadingInsightTile(StatisticsDashboardTileType.dailyReadingAverage),
   StatisticsDashboardTileType.mostAnnotatedBooks:
       const ReadingInsightTile(StatisticsDashboardTileType.mostAnnotatedBooks),
+  StatisticsDashboardTileType.readingFootprint: const ReadingFootprintTile(),
+  StatisticsDashboardTileType.readingChart: const ReadingChartTile(),
+  StatisticsDashboardTileType.todayReading: const TodayReadingTile(),
+  StatisticsDashboardTileType.monthlySummary: const MonthlySummaryTile(),
+  StatisticsDashboardTileType.weekComparison: const WeekComparisonTile(),
+  StatisticsDashboardTileType.topBooksAllTime: const TopBooksTile(),
 };
