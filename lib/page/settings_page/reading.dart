@@ -2,6 +2,7 @@ import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/l10n/modu_strings.dart';
 import 'package:anx_reader/page/settings_page/css_settings.dart';
+import 'package:anx_reader/page/settings_page/text_replace_settings_page.dart';
 import 'package:anx_reader/page/settings_page/settings_page.dart';
 import 'package:anx_reader/widgets/settings/settings_tile.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/other_settings.dart';
@@ -82,6 +83,25 @@ class _ReadingSettingsState extends ConsumerState<ReadingSettings> {
                 title: ModuStrings.text(context, 'CSS 设置', 'CSS settings'),
                 isMobile: true,
                 sections: const CssSettings(),
+              ),
+            )),
+          ),
+        ],
+      ),
+      SettingsSection(
+        title: Text(ModuStrings.text(context, '文本替换', 'Text replacement')),
+        tiles: [
+          SettingsTile.navigation(
+            key: const ValueKey('reading-text-replace-settings'),
+            leading: const Icon(Icons.find_replace),
+            title: Text(ModuStrings.text(context, '文本替换', 'Text replacement')),
+            description: Text(ModuStrings.text(
+                context, '全局规则 · 正则 · 逐条启用', 'Global rules · regex · per-rule toggles')),
+            onPressed: (context) => Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => SettingsPageBody(
+                title: ModuStrings.text(context, '文本替换', 'Text replacement'),
+                isMobile: true,
+                sections: const TextReplaceSettingsPage(),
               ),
             )),
           ),

@@ -138,6 +138,7 @@ String generateUrl(
         AnxPlatform.isMacOS || AnxPlatform.isIOS || AnxPlatform.isLinux,
     'customTextFilters':
         Prefs().textFiltersForBook(cssBookKey).map((p) => p.toJson()).toList(),
+    'textReplaceRules': Prefs().textReplaceRulesForBook(cssBookKey),
     'customCSS': Prefs().customCssForBook(cssBookKey),
     'customHighlightRules': Prefs().customHighlightRulesForBook(cssBookKey),
     'customCSSEnabled': Prefs().customCssSelection(cssBookKey).enabled,

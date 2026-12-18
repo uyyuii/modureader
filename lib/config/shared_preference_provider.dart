@@ -36,6 +36,7 @@ import 'package:anx_reader/main.dart';
 import 'package:anx_reader/models/bgimg.dart';
 import 'package:anx_reader/models/book_style.dart';
 import 'package:anx_reader/models/custom_css_profile.dart';
+import 'package:anx_reader/models/text_replace_rule.dart';
 import 'package:anx_reader/models/selection_search.dart';
 import 'package:anx_reader/models/selection_toolbar.dart';
 import 'package:anx_reader/models/chapter_split_presets.dart';
@@ -438,6 +439,8 @@ class Prefs extends ChangeNotifier {
   static const String _statisticsDashboardTilesKey = 'statisticsDashboardTiles';
   static const String _statisticsDashboardTilesMigratedKey =
       'statisticsDashboardTilesCardsMigrated';
+  static const String _textReplaceGlobalRulesKey = 'textReplaceGlobalRules';
+  static const String _bookTextReplaceRulesKey = 'bookTextReplaceRules';
   static const String _enabledAiToolsKey = 'enabledAiTools';
   static const String _userPromptsKey = 'userPrompts';
   static const String _pluginStateKey = 'pluginState';
@@ -3434,6 +3437,76 @@ class Prefs extends ChangeNotifier {
     final selections = _bookCustomCssSelections..remove(bookKey);
     await prefs.setString('bookCustomCssSelections', jsonEncode(selections));
     notifyListeners();
+  }
+
+  List<TextReplaceRule> get textReplaceGlobalRules {
+    final raw = prefs.getString(_textReplaceGlobalRulesKey);
+    if (raw == null) return const [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      return decoded
+          .map(TextReplaceRule.fromJson)
+          .where((rule) => rule.pattern.isNotEmpty)
+          .toList();
+    } on FormatException {
+      return const [];
+    }
+  }
+
+  Future<void> saveTextReplaceGlobalRules(List<TextReplaceRule> rules) async {
+    await prefs.setString(_textReplaceGlobalRulesKey,
+        jsonEncode(rules.map((rule) => rule.toJson()).toList()));
+    notifyListeners();
+  }
+
+  Map<String, dynamic> get _bookTextReplaceRules {
+    try {
+      final value =
+          jsonDecode(prefs.getString(_bookTextReplaceRulesKey) ?? '{}');
+      return value is Map<String, dynamic> ? value : {};
+    } on FormatException {
+      return {};
+    }
+  }
+
+  List<TextReplaceRule> textReplaceBookRules(String bookKey) {
+    final raw = _bookTextReplaceRules[bookKey];
+    if (raw is! List) return const [];
+    return raw
+        .map(TextReplaceRule.fromJson)
+        .where((rule) => rule.pattern.isNotEmpty)
+        .toList();
+  }
+
+  Future<void> saveTextReplaceBookRules(
+      String bookKey, List<TextReplaceRule> rules) async {
+    final map = Map<String, dynamic>.from(_bookTextReplaceRules);
+    if (rules.isEmpty) {
+      map.remove(bookKey);
+    } else {
+      map[bookKey] = rules.map((rule) => rule.toJson()).toList();
+    }
+    await prefs.setString(_bookTextReplaceRulesKey, jsonEncode(map));
+    notifyListeners();
+  }
+
+  bool hasBookTextReplaceRules(String bookKey) =>
+      _bookTextReplaceRules[bookKey] is List;
+
+  /// Enabled rules in application order: global rules first, then this book's.
+  List<Map<String, dynamic>> textReplaceRulesForBook([String? bookKey]) {
+    final result = <Map<String, dynamic>>[];
+    void add(Iterable<TextReplaceRule> rules) {
+      for (final rule in rules) {
+        if (!rule.enabled || rule.pattern.isEmpty) continue;
+        result.add(rule.toReaderJson());
+      }
+    }
+
+    add(textReplaceGlobalRules);
+    if (bookKey != null) add(textReplaceBookRules(bookKey));
+    return result;
   }
 
   Map<String, TranslationModeEnum> get bookTranslationModes {

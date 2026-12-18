@@ -118,6 +118,7 @@ class _SubMoreSettingsState extends State<SubMoreSettings> {
                   L10n.of(context).downloadFonts,
                   L10n.of(context).readingPageStyle,
                   ModuStrings.text(context, 'CSS 设置', 'CSS settings'),
+                  ModuStrings.text(context, '文本替换', 'Text replacement'),
                   L10n.of(context).readingPageOther,
                 ],
               },

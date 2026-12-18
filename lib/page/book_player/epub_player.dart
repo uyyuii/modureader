@@ -921,10 +921,11 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
     styleTimer?.cancel();
     styleTimer = Timer(const Duration(milliseconds: 300), () async {
       if (!mounted) return;
-      final signature = jsonEncode(Prefs()
-          .textFiltersForBook(cssBookKey)
-          .map((p) => p.toJson())
-          .toList());
+      final signature = jsonEncode({
+        'filters':
+            Prefs().textFiltersForBook(cssBookKey).map((p) => p.toJson()).toList(),
+        'replace': Prefs().textReplaceRulesForBook(cssBookKey),
+      });
       if (_appliedFilterSignature != null &&
           _appliedFilterSignature != signature &&
           _hasNarrationSession) {
@@ -978,6 +979,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
         bgimgOpacity: ${stylePrefs.bgimg.opacity},
         bgimgFit: '${stylePrefs.bgimgFit.code}',
         customTextFilters: ${jsonEncode(Prefs().textFiltersForBook(cssBookKey).map((p) => p.toJson()).toList())},
+        textReplaceRules: ${jsonEncode(Prefs().textReplaceRulesForBook(cssBookKey))},
         customCSS: ${jsonEncode(Prefs().customCssForBook(cssBookKey))},
         customHighlightRules: ${jsonEncode(Prefs().customHighlightRulesForBook(cssBookKey))},
         customCSSEnabled: ${Prefs().customCssSelection(cssBookKey).enabled},

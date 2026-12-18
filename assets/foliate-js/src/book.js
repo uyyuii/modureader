@@ -4,6 +4,7 @@ console.log('AnxUA', navigator.userAgent)
 
 import './view.js'
 import { applyTextFilters } from './text-filter.js'
+import { applyTextReplacements, clearTextReplacements } from './text-replace.js'
 import { BookImageGallery, imageDataUrl } from './image-gallery.js'
 import { applyReaderMotion, reducedReaderMotionCSS } from './reader-motion.js'
 import { detectDocumentReadingMode, resolveDocumentReadingMode } from './document-reading-mode.js'
@@ -42,6 +43,7 @@ const settledSelectionDocuments = new WeakMap();
 const highlightWarnings = new Set();
 const highlightSignatures = new WeakMap();
 const updateCustomHighlights = (doc, force = false) => {
+  applyTextReplacements(doc, style.textReplaceRules ?? []);
   applyTextFilters(doc, style.customTextFilters ?? []);
   const rules = style.customCSSEnabled ? style.customHighlightRules : [];
   const signature = JSON.stringify(rules ?? []);
@@ -1045,7 +1047,13 @@ class Reader {
   }
 
   setView(view) {
-    view.prepareTtsDocument = doc => applyTextFilters(doc, style.customTextFilters ?? [])
+    view.prepareTtsDocument = doc => {
+      applyTextReplacements(doc, style.textReplaceRules ?? [])
+      return applyTextFilters(doc, style.customTextFilters ?? [])
+    }
+    // Search reads fresh section documents; apply the same visible text
+    // replacements so queries and result excerpts match what is on screen.
+    view.prepareSearchDocument = doc => applyTextReplacements(doc, style.textReplaceRules ?? [])
     // Footnote selections belong to another document and must not target the
     // main book's annotations, even when their local CFI paths look alike.
     view.getSelectionAnnotationIds = cfi => view === this.view
@@ -1467,6 +1475,8 @@ class Reader {
     applyTextFilters(this.#doc, [])
     this.#restoreOriginalContent()
     readingFeaturesDocHandler(this.#doc)
+    clearTextReplacements(this.#doc)
+    applyTextReplacements(this.#doc, style.textReplaceRules ?? [])
     applyTextFilters(this.#doc, style.customTextFilters ?? [])
   }
 
@@ -1499,6 +1509,7 @@ class Reader {
       const section = this.view.book?.sections?.[resolved.index]
       if (!section?.createDocument) return null
       doc = await section.createDocument()
+      applyTextReplacements(doc, style.textReplaceRules ?? [])
       href = target
     } else {
       href = this.view?.lastLocation?.tocItem?.href ?? ''
@@ -1544,6 +1555,7 @@ class Reader {
     if (!section?.createDocument) return ''
 
     const doc = await section.createDocument()
+    applyTextReplacements(doc, style.textReplaceRules ?? [])
     let content = doc?.body?.textContent ?? ''
 
     if (!content) return ''
@@ -1826,7 +1838,19 @@ const callFlutter = (name, data) => {
 }
 
 const setStyle = (oldStyle) => {
-  if (!oldStyle || JSON.stringify(style.customTextFilters ?? []) !== JSON.stringify(oldStyle.customTextFilters ?? [])) {
+  let textReplaced = false
+  const replaceChanged = !oldStyle ||
+    JSON.stringify(style.textReplaceRules ?? []) !== JSON.stringify(oldStyle.textReplaceRules ?? [])
+  const filterChanged = !oldStyle ||
+    JSON.stringify(style.customTextFilters ?? []) !== JSON.stringify(oldStyle.customTextFilters ?? [])
+  if (replaceChanged) {
+    for (const {doc} of reader.view.renderer?.getContents?.() ?? []) {
+      if (applyTextReplacements(doc, style.textReplaceRules ?? [])) textReplaced = true
+      // Filters match text after replacement, so rebuild them from scratch.
+      applyTextFilters(doc, [])
+      applyTextFilters(doc, style.customTextFilters ?? [])
+    }
+  } else if (filterChanged) {
     for (const {doc} of reader.view.renderer?.getContents?.() ?? []) {
       applyTextFilters(doc, style.customTextFilters ?? []);
     }
@@ -1947,6 +1971,12 @@ const setStyle = (oldStyle) => {
   }
 
   if (!oldStyle) {
+    return
+  }
+
+  // Replaced text changes line lengths, so re-flow after the rules changed.
+  if (textReplaced) {
+    refreshLayout(previousCfi)
     return
   }
 

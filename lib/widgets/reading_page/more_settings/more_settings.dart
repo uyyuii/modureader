@@ -1,10 +1,12 @@
 import 'package:anx_reader/utils/app_motion.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
+import 'package:anx_reader/l10n/modu_strings.dart';
 import 'package:anx_reader/main.dart';
 import 'package:anx_reader/page/reading_page.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/other_settings.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/reading_settings.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/style_settings.dart';
+import 'package:anx_reader/widgets/reading_page/more_settings/text_replace_settings.dart';
 import 'package:anx_reader/widgets/reading_page/reader_popup.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/custom_css_editor.dart';
 import 'package:flutter/material.dart';
@@ -55,18 +57,22 @@ class _ReaderMoreSettingsState extends State<ReaderMoreSettings> {
   Widget build(BuildContext context) {
     final bookKey = epubPlayerKey.currentState?.cssBookKey;
     return DefaultTabController(
-      length: 4,
+      length: 5,
       initialIndex: widget.settings == ReadingSettings.theme ? 0 : 1,
       animationDuration: AppMotion.duration(const Duration(milliseconds: 300)),
       child: Column(children: [
         Row(children: [
           Expanded(
-              child: TabBar(tabs: [
-            Tab(text: L10n.of(context).readingPageReading),
-            Tab(text: L10n.of(context).readingPageStyle),
-            const Tab(text: 'CSS'),
-            Tab(text: L10n.of(context).readingPageOther),
-          ])),
+              child: TabBar(
+                  isScrollable: true,
+                  tabAlignment: TabAlignment.start,
+                  tabs: [
+                Tab(text: L10n.of(context).readingPageReading),
+                Tab(text: L10n.of(context).readingPageStyle),
+                const Tab(text: 'CSS'),
+                Tab(text: ModuStrings.text(context, '替换', 'Replace')),
+                Tab(text: L10n.of(context).readingPageOther),
+              ])),
           const CloseButton(),
         ]),
         const Divider(height: 0),
@@ -92,6 +98,12 @@ class _ReaderMoreSettingsState extends State<ReaderMoreSettings> {
                       CustomCSSEditor(key: ValueKey(bookKey), bookKey: bookKey),
                     ]),
                   )),
+                  ReaderSettingsScrollView(
+                      key: ValueKey('text-replace-$bookKey'),
+                      child: TextReplaceSettings(
+                        bookKey: _document ? null : bookKey,
+                        documentMode: _document,
+                      )),
                   ReaderSettingsScrollView(
                       child: OtherSettings(
                           bookKey: _document ? null : bookKey,

@@ -705,6 +705,7 @@ export class View extends HTMLElement {
   }
   async * #searchSection(matcher, query, index) {
     const doc = await this.book.sections[index].createDocument()
+    this.prepareSearchDocument?.(doc)
     for (const { range, excerpt } of matcher(doc, query))
       yield { cfi: this.getCFI(index, range), excerpt }
   }
@@ -713,6 +714,7 @@ export class View extends HTMLElement {
     for (const [index, { createDocument }] of sections.entries()) {
       if (!createDocument) continue
       const doc = await createDocument()
+      this.prepareSearchDocument?.(doc)
       const subitems = Array.from(matcher(doc, query), ({ range, excerpt }) =>
         ({ cfi: this.getCFI(index, range), excerpt }))
       const progress = (index + 1) / sections.length
