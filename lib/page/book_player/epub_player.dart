@@ -238,6 +238,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
   String? _lastSelectionContextText;
   bool _selectionClearLocked = false;
   bool _selectionClearPending = false;
+  bool _hasActiveSelection = false;
   bool _readerReady = false;
 
   String? _rendererRecoveryCfi;
@@ -872,6 +873,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
     if (!locked && preserveOverlay) _selectionClearPending = false;
     if (!locked && _selectionClearPending) {
       _selectionClearPending = false;
+      _hasActiveSelection = false;
       _lastSelectionContextText = null;
       removeOverlay();
     }
@@ -1167,12 +1169,22 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
           ? readingPageKey.currentState!.reflowReader?.chapter ?? chapterTitle
           : chapterTitle;
 
+  bool get hasSelectionOverlay =>
+      _hasActiveSelection || contextMenuEntry != null;
+
   void clearReaderSelection() {
+    _hasActiveSelection = false;
     if (readingPageKey.currentState?.isReflowActive == true) {
       readingPageKey.currentState?.reflowReader?.clearSelection();
     } else {
       webViewController.evaluateJavascript(source: 'clearSelection()');
     }
+  }
+
+  /// Leaves text selection mode: clears the book selection and its toolbar.
+  void dismissSelection() {
+    clearReaderSelection();
+    removeOverlay();
   }
 
   Future<void> addAnnotation(BookNote bookNote) async {
@@ -1646,8 +1658,8 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
 
   void onClick(Map<String, dynamic> location) {
     readingPageKey.currentState?.resetAwakeTimer();
-    if (contextMenuEntry != null) {
-      removeOverlay();
+    if (contextMenuEntry != null || _hasActiveSelection) {
+      dismissSelection();
       return;
     }
     // Native WebView clicks do not automatically release a Flutter AI text
@@ -2386,6 +2398,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
               location['footnote'] != true) {
             return;
           }
+          _hasActiveSelection = true;
           removeOverlay();
           String cfi = location['cfi'];
           String text = location['text'];
@@ -2421,6 +2434,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
     controller.addJavaScriptHandler(
         handlerName: 'onSelectionCleared',
         callback: (args) {
+          _hasActiveSelection = false;
           if (readingPageKey.currentState?.isReflowActive == true) return;
           if (_selectionClearLocked) {
             _selectionClearPending = true;

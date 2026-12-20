@@ -1154,6 +1154,11 @@ class ReadingPageState extends ConsumerState<ReadingPage>
   /// returns to the bookshelf.
   void _handleReaderBack() {
     if (!mounted) return;
+    final player = epubPlayerKey.currentState;
+    if (player != null && player.hasSelectionOverlay) {
+      player.dismissSelection();
+      return;
+    }
     if (_aiChat != null) {
       _closeAiChat();
       return;

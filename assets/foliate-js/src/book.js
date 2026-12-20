@@ -20,6 +20,7 @@ import { readerFontWeightCSS } from './reader-font-weight.js'
 import { applyCustomHighlights } from './custom-highlight.js'
 import { applyVerticalPageChrome } from './vertical-page-chrome.js'
 import { installSettledSelection } from './settled-selection.js'
+import { installSelectionDismiss } from './selection-dismiss.js'
 import { installSmartSelection, isInitialSmartSelection, selectionLanguage } from './smart-selection.js'
 import { installSelectionNavigation } from './selection-navigation.js'
 import { analyzeEpubSection, samplePageIndices, summarizePages, checkCancelled } from './document-analysis.js'
@@ -271,6 +272,7 @@ const setSelectionHandler = (view, doc, index) => {
   // Native touch handles may move without delivering pointerup to the chapter.
   settledSelectionDocuments.get(doc)?.();
   const cleanups = [() => doc.removeEventListener('selectionchange', handleSelectionStateChange)];
+  if (typeof installSelectionDismiss === 'function') cleanups.push(installSelectionDismiss(doc));
   const on = (name, listener) => {
     doc.addEventListener(name, listener);
     cleanups.push(() => doc.removeEventListener(name, listener));

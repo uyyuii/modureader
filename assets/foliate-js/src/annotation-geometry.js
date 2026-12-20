@@ -51,22 +51,53 @@ export const annotationRangeRects = (range, textOnly = false) => {
         }
     }
     walker.currentNode = first
+    const part = doc.createRange()
     for (let node = isText(first) ? first : walker.nextNode(); node; node = walker.nextNode()) {
         if (range.comparePoint(node, 0) > 0) break
-        const part = doc.createRange()
-        part.setStart(node, node === range.startContainer ? range.startOffset : 0)
-        part.setEnd(node, node === range.endContainer ? range.endOffset : node.length)
-        if (!part.collapsed) for (const r of part.getClientRects())
-            if (r.width > 0 && r.height > 0) rects.push(annotationRect(r, p => p))
+        let start = node === range.startContainer ? range.startOffset : 0
+        let end = node === range.endContainer ? range.endOffset : node.length
+        // Space-only runs (and selection boundary whitespace) have no ink to
+        // highlight; their boxes can stretch to the line end on justified
+        // Latin text or sit on a different baseline than neighbouring glyphs.
+        const data = node.data ?? ''
+        while (start < end && /\s/u.test(data[start])) start++
+        while (end > start && /\s/u.test(data[end - 1])) end--
+        if (start < end) {
+            part.setStart(node, start)
+            part.setEnd(node, end)
+            for (const r of part.getClientRects())
+                if (r.width > 0 && r.height > 0) rects.push(annotationRect(r, p => p))
+        }
         if (node === range.endContainer) break
     }
+    if (rects.length < 2) return rects
+    const style = doc.defaultView?.getComputedStyle?.(
+        range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement)
+    const vertical = /^(vertical|sideways)/.test(style?.writingMode ?? '')
+    const sorted = rects.sort((a, b) => vertical ? a.left - b.left || a.top - b.top
+        : a.top - b.top || a.left - b.left)
+    const sameLine = (a, b) => {
+        if (vertical) {
+            const width = Math.max(a.right - a.left, b.right - b.left)
+            const center = Math.abs((a.left + a.right) / 2 - (b.left + b.right) / 2)
+            const gap = b.top - a.bottom
+            return center <= Math.max(2, width * 0.4) && gap >= -1 && gap <= Math.max(6, width * 0.75)
+        }
+        const height = Math.max(a.bottom - a.top, b.bottom - b.top)
+        const center = Math.abs((a.top + a.bottom) / 2 - (b.top + b.bottom) / 2)
+        const gap = b.left - a.right
+        return center <= Math.max(2, height * 0.4) && gap >= -1 && gap <= Math.max(6, height * 0.75)
+    }
     const merged = []
-    for (const r of rects.sort((a, b) => a.top - b.top || a.left - b.left)) {
+    for (const r of sorted) {
         const last = merged.at(-1)
-        if (last && Math.abs(last.top - r.top) < .5 && Math.abs(last.bottom - r.bottom) < .5
-            && r.left >= last.left && r.left <= last.right + .5) {
+        if (last && sameLine(last, r)) {
+            last.left = Math.min(last.left, r.left)
+            last.top = Math.min(last.top, r.top)
             last.right = Math.max(last.right, r.right)
+            last.bottom = Math.max(last.bottom, r.bottom)
             last.width = last.right - last.left
+            last.height = last.bottom - last.top
         } else merged.push(r)
     }
     return merged
