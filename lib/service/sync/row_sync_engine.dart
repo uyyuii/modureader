@@ -234,7 +234,7 @@ class RowSyncEngine {
         p.join(directory.path, 'sync-v$version-backup-$stamp-$attempt.db');
     await File(source).copy(target);
     AnxLog.info(
-        'Sync: pre-v$databaseVersion remote archive v$version backup kept at $target');
+        'Sync: pre-v${RowSyncArchive.databaseVersion} remote archive v$version backup kept at $target');
   }
 
   Future<RowSyncOutcome> synchronize() async {
