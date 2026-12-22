@@ -34,7 +34,8 @@ class RowSyncRecord {
       };
 
   factory RowSyncRecord.fromMap(Map<String, Object?> row) {
-    return normalizeRoundFields(normalizeSyncReadingPosition(RowSyncRecord(
+    return normalizeNoteFields(
+        normalizeRoundFields(normalizeSyncReadingPosition(RowSyncRecord(
       row['kind'] as String,
       row['sync_id'] as String,
       row['clock'] as int,
@@ -42,7 +43,7 @@ class RowSyncRecord {
       row['deleted'] == 1,
       Map<String, Object?>.from(jsonDecode(row['payload'] as String) as Map),
       narration: NarrationPosition.decode(row['narration']),
-    )));
+    ))));
   }
 }
 
@@ -53,6 +54,15 @@ class RowSyncRecord {
 ///   existed belongs to the first round.
 /// - `round` records always carry the full field set so strict validation and
 ///   older payloads cannot drop nullable fields.
+/// Default added by sync schema v10: old note payloads have no excerpt snapshot.
+RowSyncRecord normalizeNoteFields(RowSyncRecord record) {
+  if (record.deleted || record.kind != 'note') return record;
+  if (record.data.containsKey('excerpt_snapshot')) return record;
+  return RowSyncRecord(record.kind, record.id, record.clock, record.revision,
+      false, {...record.data, 'excerpt_snapshot': null},
+      narration: record.narration);
+}
+
 RowSyncRecord normalizeRoundFields(RowSyncRecord record) {
   if (record.deleted) return record;
   if (record.kind == 'time') {
@@ -115,7 +125,8 @@ List<RowSyncRecord> mergeSyncRecords(
   final input = [...local, ...remote];
   for (final raw
       in reconcileBookIdentities ? _normalizeBookIdentities(input) : input) {
-    final record = normalizeRoundFields(normalizeSyncReadingPosition(raw));
+    final record = normalizeNoteFields(
+        normalizeRoundFields(normalizeSyncReadingPosition(raw)));
     final previous = result[record.key];
     result[record.key] = previous == null ? record : _winner(previous, record);
   }

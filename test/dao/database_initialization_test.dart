@@ -128,6 +128,10 @@ void main() {
         (await db.rawQuery('PRAGMA table_info(tb_notes)'))
             .map((column) => column['name']),
         contains('reader_note'));
+    expect(
+        (await db.rawQuery('PRAGMA table_info(tb_notes)'))
+            .map((column) => column['name']),
+        contains('excerpt_snapshot'));
     expect(identical(await DBHelper().initDB(), db), isTrue);
     expect(Directory('${root.path}/file').existsSync(), isTrue);
     await DBHelper().repairLegacyBookCovers();

@@ -77,6 +77,9 @@ import 'package:anx_reader/widgets/reading_page/document_comparison_view.dart';
 import 'package:anx_reader/widgets/reading_page/document_original_note.dart';
 import 'package:anx_reader/widgets/context_menu/context_menu.dart';
 import 'package:anx_reader/dao/book_note.dart';
+import 'package:anx_reader/service/notes/excerpt_snapshot_store.dart';
+import 'package:anx_reader/providers/book_notes.dart';
+import 'package:anx_reader/providers/notes_statistics.dart';
 import 'package:anx_reader/widgets/reading_page/toc_widget.dart';
 import 'package:anx_reader/widgets/common/axis_flex.dart';
 import 'package:flutter/material.dart';
@@ -1674,6 +1677,37 @@ class ReadingPageState extends ConsumerState<ReadingPage>
           } else {
             player.cancelPdfRegionRender();
           }
+        },
+        onSaveExcerpt: (excerpt) async {
+          final active = epubPlayerKey.currentState;
+          if (active == null || !mounted) {
+            throw StateError('Reader unavailable');
+          }
+          String? snapshot;
+          if (excerpt.snapshot != null) {
+            snapshot = await NoteExcerptSnapshotStore.savePng(
+                bookMd5: (active.book.md5 ?? '').toLowerCase(),
+                bytes: excerpt.snapshot!);
+          }
+          final now = DateTime.now();
+          final note = BookNote(
+            bookId: active.book.id,
+            content: excerpt.text,
+            cfi: excerpt.anchor,
+            chapter: active.selectionChapterTitle,
+            type: excerpt.type,
+            color: excerpt.color,
+            readerNote: excerpt.readerNote,
+            excerptSnapshot: snapshot,
+            createTime: now,
+            updateTime: now,
+          );
+          await bookNoteDao.save(note);
+          await active.addAnnotation(note);
+          if (!mounted) return;
+          ref.invalidate(bookNotesControllerProvider);
+          ref.invalidate(notesStatisticsProvider);
+          ref.invalidate(bookIdAndNotesProvider);
         },
       )),
     ));

@@ -173,6 +173,7 @@ class _DocumentStyleWidgetState extends State<DocumentStyleWidget> {
         forceOcr: widget.player.documentForceOcr,
         onForceOcrChanged: _savingOcrMode ? null : _setForceOcr,
         openExtraction: widget.openExtraction,
+        openExcerpt: widget.openExtraction,
         comparison: widget.comparison,
         onComparisonChanged: widget.onComparisonChanged,
         cache: widget.player.ocrPrecache,

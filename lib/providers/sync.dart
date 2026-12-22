@@ -38,6 +38,7 @@ import 'package:anx_reader/service/sync/local_book_download.dart';
 import 'package:anx_reader/service/sync/converted_book_checksum.dart';
 import 'package:anx_reader/service/sync/book_file_sync.dart';
 import 'package:anx_reader/service/sync/document_reflow_sync.dart';
+import 'package:anx_reader/service/sync/excerpt_snapshot_sync.dart';
 import 'package:anx_reader/service/sync/weread_metadata_sync.dart';
 import 'package:anx_reader/service/sync/reading_round_sync.dart';
 import 'package:anx_reader/service/sync/sync_asset_listing.dart';
@@ -549,16 +550,26 @@ class Sync extends _$Sync {
       changeState(state.copyWith(stage: SyncStage.transferring));
       await syncFiles(assetListing: assetListing);
       changeState(state.copyWith(stage: SyncStage.finishing));
+      final syncedBooks = await bookDao.selectNotDeleteBooks();
       await DocumentReflowSync(
         client: client,
         cache: await getAnxCacheDir(),
         durableDirectory: await getAnxDataBasesDir(),
-      ).sync(await bookDao.selectNotDeleteBooks());
+      ).sync(syncedBooks);
+      try {
+        await ExcerptSnapshotSync(
+          client: client,
+          cache: await getAnxCacheDir(),
+        ).sync(syncedBooks);
+      } catch (error) {
+        AnxLog.warning(
+            'Excerpt snapshot sync deferred: ${error.runtimeType}');
+      }
       await WereadMetadataSync(
         client: client,
         cache: await getAnxCacheDir(),
         durableDirectory: await getAnxDataBasesDir(),
-      ).sync(await bookDao.selectNotDeleteBooks());
+      ).sync(syncedBooks);
       await this
           .ref
           .read(syncStatusProvider.notifier)
@@ -909,6 +920,15 @@ class Sync extends _$Sync {
           cache: await getAnxCacheDir(),
           durableDirectory: await getAnxDataBasesDir(),
         ).sync([book]);
+        try {
+          await ExcerptSnapshotSync(
+            client: client,
+            cache: await getAnxCacheDir(),
+          ).sync([book]);
+        } catch (error) {
+          AnxLog.warning(
+              'Excerpt snapshot sync deferred: ${error.runtimeType}');
+        }
       }
       await io.File(getBasePath(book.filePath)).delete();
     }
@@ -1036,6 +1056,17 @@ class Sync extends _$Sync {
             cache: await getAnxCacheDir(),
             durableDirectory: await getAnxDataBasesDir(),
           ).sync([book]);
+        }
+        if (client != null) {
+          try {
+            await ExcerptSnapshotSync(
+              client: client,
+              cache: await getAnxCacheDir(),
+            ).sync([book]);
+          } catch (error) {
+            AnxLog.warning(
+                'Downloaded book excerpt snapshot deferred: ${error.runtimeType}');
+          }
         }
       } catch (error) {
         // Keep a successful original download; retry only its optional OCR data.

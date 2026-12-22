@@ -14,6 +14,7 @@ class DocumentTextMenu extends StatelessWidget {
     super.key,
     this.openReflow,
     this.openExtraction,
+    this.openExcerpt,
     this.exportText,
     this.forceOcr = false,
     this.onForceOcrChanged,
@@ -24,6 +25,7 @@ class DocumentTextMenu extends StatelessWidget {
 
   final VoidCallback? openReflow;
   final VoidCallback? openExtraction;
+  final VoidCallback? openExcerpt;
   final VoidCallback? exportText;
   final bool forceOcr;
   final ValueChanged<bool>? onForceOcrChanged;
@@ -114,6 +116,15 @@ class DocumentTextMenu extends StatelessWidget {
                 description: text('保留识别缓存、编辑和文字导出',
                     'Includes cached results, editing and text export'),
                 onTap: openExtraction,
+              ),
+              const Divider(height: 1, indent: 16, endIndent: 16),
+              action(
+                key: const ValueKey('document-excerpt-entry'),
+                icon: Icons.bookmark_add_outlined,
+                title: text('识别并摘录', 'Recognize & excerpt'),
+                description: text('框选扫描页区域，保存为带原图裁切的高亮笔记',
+                    'Frame a scanned page area and save it as a highlight with a crop'),
+                onTap: openExcerpt,
               ),
             ])),
             group(Padding(

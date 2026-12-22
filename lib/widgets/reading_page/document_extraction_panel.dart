@@ -20,6 +20,9 @@ import 'package:anx_reader/service/ocr/document_text_geometry.dart';
 import 'package:anx_reader/service/ocr/document_text_reflow.dart';
 import 'package:anx_reader/service/ocr/document_reflow_store.dart';
 import 'package:anx_reader/service/ocr/document_reflow_loader.dart';
+import 'package:anx_reader/constants/note_annotations.dart';
+import 'package:anx_reader/service/notes/excerpt_snapshot_store.dart';
+import 'package:anx_reader/utils/toast/common.dart';
 import 'document_saved_text_actions.dart';
 import '../common/app_scroll_behavior.dart';
 
@@ -27,6 +30,29 @@ typedef DocumentRequest = Future<Map<String, dynamic>> Function(
     Map<String, dynamic>);
 typedef DocumentOcr = Future<String> Function(
     Uint8List, OcrCancellation, void Function(int, int));
+
+/// A user-confirmed excerpt extracted from an image/PDF page. The caller owns
+/// the BookNote write so the panel stays independent of a specific book.
+class DocumentExcerpt {
+  const DocumentExcerpt({
+    required this.page,
+    required this.text,
+    required this.anchor,
+    required this.type,
+    required this.color,
+    this.readerNote,
+    this.snapshot,
+  });
+  final int page;
+  final String text;
+  final String anchor;
+  final String type;
+  final String color;
+  final String? readerNote;
+  final Uint8List? snapshot;
+}
+
+typedef DocumentExcerptSaver = Future<void> Function(DocumentExcerpt excerpt);
 
 /// Extraction runs on demand; whole-page results can be saved for later reading.
 /// The returned text is a draft, never an instruction to send an AI request.
@@ -47,7 +73,8 @@ class DocumentExtractionPanel extends StatefulWidget {
       this.stopNarration,
       this.comparison = false,
       this.onComparisonChanged,
-      this.forceOcr = false});
+      this.forceOcr = false,
+      this.onSaveExcerpt});
   final bool comparison;
   final void Function(int page, bool enabled)? onComparisonChanged;
   final Widget? brightness;
@@ -60,6 +87,7 @@ class DocumentExtractionPanel extends StatefulWidget {
   final DocumentReflowStore? reflowStore;
   final DocumentOcr? recognize;
   final bool forceOcr;
+  final DocumentExcerptSaver? onSaveExcerpt;
   final DocumentTextStyle initialTextStyle;
   final Future<void> Function(DocumentTextStyle)? saveTextStyle;
 
@@ -78,6 +106,7 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
   final _results = <int, String>{};
   final _formatted = <int, String>{};
   final _savedPages = <int, DocumentReflowPage>{};
+  final _excerptPages = <int, DocumentReflowPage>{};
   List<int> _batchPages = [];
   bool _multiple = false;
   int? _activePage;
@@ -187,6 +216,7 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
     _results.clear();
     _formatted.clear();
     _savedPages.clear();
+    _excerptPages.clear();
     _batchPages = [];
     _result = null;
     _error = null;
@@ -343,6 +373,7 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
         if (cached != null) {
           setState(() {
             _savedPages[page] = cached;
+            _excerptPages[page] = cached;
             _results[page] = cached.text;
             _formatted[page] = cached.text;
             _result = _results[_page];
@@ -395,10 +426,26 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
           cancel.check();
           if (!mounted) return;
         }
+        DocumentReflowPage? excerptPage = saved;
+        if (excerptPage == null && text.trim().isNotEmpty) {
+          // Partial-region OCR keeps its own page-only geometry for excerpt
+          // anchors/snapshots and never replaces a whole-page reflow cache.
+          final mapped = (!usedOcr || _wholePage || _multiple)
+              ? result
+              : result.within(
+                  DocumentImageRect(r.left, r.top, r.width, r.height));
+          excerptPage = DocumentReflowPage(
+              page: page,
+              ocr: usedOcr,
+              rawText: text,
+              rawRegions: mapped.regions);
+        }
         setState(() {
           if (saved != null) _savedPages[page] = saved;
+          if (excerptPage != null) _excerptPages[page] = excerptPage;
           _results[page] = text;
-          _formatted[page] = reflowDocumentText(text, regions: result.regions);
+          _formatted[page] =
+              excerptPage?.text ?? reflowDocumentText(text, regions: result.regions);
           _result = _results[_page];
         });
       }
@@ -443,6 +490,121 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
     }
   }
 
+  Future<void> _recognizeRegionExcerpt() async {
+    if (_busy || widget.onSaveExcerpt == null) return;
+    await _extract(toAi: false, pages: [_page]);
+    if (!mounted) return;
+    if (_excerptPages[_page]?.text.trim().isNotEmpty != true) return;
+    await _saveCurrentExcerpt();
+  }
+
+  DocumentImageRect _excerptRegion(DocumentReflowAnchor anchor) {
+    var minX = 1.0, minY = 1.0, maxX = 0.0, maxY = 0.0;
+    for (final r in anchor.rects) {
+      if (!r.valid) continue;
+      if (r.x < minX) minX = r.x;
+      if (r.y < minY) minY = r.y;
+      if (r.x + r.width > maxX) maxX = r.x + r.width;
+      if (r.y + r.height > maxY) maxY = r.y + r.height;
+    }
+    if (maxX <= minX || maxY <= minY) {
+      final r = (_wholePage || _multiple)
+          ? const Rect.fromLTWH(0, 0, 1, 1)
+          : _region;
+      return DocumentImageRect(r.left, r.top, r.width, r.height);
+    }
+    const pad = 0.015;
+    final x = (minX - pad).clamp(0.0, 1.0).toDouble();
+    final y = (minY - pad).clamp(0.0, 1.0).toDouble();
+    final right = (maxX + pad).clamp(0.0, 1.0).toDouble();
+    final bottom = (maxY + pad).clamp(0.0, 1.0).toDouble();
+    return DocumentImageRect(
+        x, y, math.max(0.001, right - x), math.max(0.001, bottom - y));
+  }
+
+  Future<Uint8List?> _renderExcerptSnapshot(DocumentImageRect region) async {
+    Future<Uint8List> render(int size) async {
+      final reply = await widget.render({
+        'page': _page,
+        'region': {
+          'x': region.x,
+          'y': region.y,
+          'width': region.width,
+          'height': region.height
+        },
+        'width': size,
+        'height': size,
+        'rotation': 0
+      });
+      return _png(reply);
+    }
+
+    var bytes = await render(720);
+    if (bytes.length > NoteExcerptSnapshotStore.maxBytes) {
+      bytes = await render(320);
+    }
+    if (bytes.isEmpty || bytes.length > NoteExcerptSnapshotStore.maxBytes) {
+      return null;
+    }
+    return bytes;
+  }
+
+  Future<void> _saveCurrentExcerpt() async {
+    final saver = widget.onSaveExcerpt;
+    if (saver == null || _busy) return;
+    final pageDoc = _excerptPages[_page];
+    if (pageDoc == null || pageDoc.text.trim().isEmpty) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final anchor = pageDoc.anchor(0, pageDoc.text.length);
+      Uint8List? snapshot;
+      try {
+        snapshot = await _renderExcerptSnapshot(_excerptRegion(anchor));
+      } catch (_) {
+        snapshot = null;
+      }
+      if (!mounted) return;
+      setState(() => _busy = false);
+      final form = await showDialog<_ExcerptFormResult>(
+          context: context,
+          builder: (_) => _ExcerptFormDialog(
+                initialText: pageDoc.text.trim(),
+                snapshot: snapshot,
+                initialType: Prefs().annotationType,
+                initialColor: Prefs().annotationColor,
+              ));
+      if (!mounted || form == null) return;
+      final content = form.text.trim();
+      if (content.isEmpty) return;
+      setState(() {
+        _busy = true;
+        _error = null;
+      });
+      final note = form.readerNote?.trim();
+      await saver(DocumentExcerpt(
+        page: _page,
+        text: content,
+        anchor: anchor.encode(),
+        type: form.type,
+        color: form.color,
+        readerNote: (note?.isEmpty ?? true) ? null : note,
+        snapshot: snapshot,
+      ));
+      if (!mounted) return;
+      AnxToast.show(t('已保存为摘录笔记', 'Saved as an excerpt note'));
+    } catch (_) {
+      if (mounted) {
+        setState(() =>
+            _error = t('摘录保存失败，请重试。', 'Could not save the excerpt. Please retry.'));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _editSavedPage() async {
     final page = _savedPages[_page], store = widget.reflowStore;
     if (_busy || page == null || store == null) return;
@@ -450,6 +612,7 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
     if (!mounted || edited == null) return;
     setState(() {
       _savedPages[edited.page] = edited;
+      _excerptPages[edited.page] = edited;
       _results[edited.page] = edited.text;
       _formatted[edited.page] = edited.text;
       _result = _results[_page];
@@ -517,20 +680,40 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
                       : LayoutBuilder(builder: (context, c) {
                           final width =
                               math.min(c.maxWidth, c.maxHeight * _aspect);
-                          return Center(
-                              child: SizedBox(
-                                  width: width,
-                                  height: width / _aspect,
-                                  child: DocumentRegionSelector(
-                                      image: _image!,
-                                      region: _region,
-                                      enabled:
-                                          !_busy && !_wholePage && !_multiple,
-                                      showRegion: !_wholePage && !_multiple,
-                                      onChanged: (r) => setState(() {
-                                            _region = r;
-                                            _clearResults();
-                                          }))));
+                          return Stack(children: [
+                            Center(
+                                child: SizedBox(
+                                    width: width,
+                                    height: width / _aspect,
+                                    child: DocumentRegionSelector(
+                                        image: _image!,
+                                        region: _region,
+                                        enabled: !_busy &&
+                                            !_wholePage &&
+                                            !_multiple,
+                                        showRegion: !_wholePage && !_multiple,
+                                        onChanged: (r) => setState(() {
+                                              _region = r;
+                                              _clearResults();
+                                            })))),
+                            if (widget.onSaveExcerpt != null &&
+                                !_busy &&
+                                !_wholePage &&
+                                !_multiple)
+                              Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  bottom: 16,
+                                  child: Center(
+                                      child: FilledButton.icon(
+                                          key: const ValueKey(
+                                              'excerpt-region-button'),
+                                          onPressed: _recognizeRegionExcerpt,
+                                          icon: const Icon(Icons.crop_free,
+                                              size: 18),
+                                          label: Text(t('识别并摘录',
+                                              'Recognize & excerpt'))))),
+                          ]);
                         })),
           if (_busy)
             EinkStaticIndicator(
@@ -710,6 +893,14 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
                                 ? null
                                 : () => _startExtraction(toAi: false),
                             child: Text(t('预览提取结果', 'Preview extracted text'))),
+                      if (widget.onSaveExcerpt != null &&
+                          _result != null &&
+                          _result!.trim().isNotEmpty)
+                        OutlinedButton.icon(
+                            key: const ValueKey('save-excerpt-button'),
+                            onPressed: _busy ? null : _saveCurrentExcerpt,
+                            icon: const Icon(Icons.bookmark_add_outlined),
+                            label: Text(t('保存为摘录', 'Save excerpt'))),
                       FilledButton.icon(
                           onPressed: _preview == null ||
                                   (_complete && _draft.trim().isEmpty)
@@ -822,4 +1013,161 @@ class DocumentRegionSelector extends StatelessWidget {
           ],
         ]);
       });
+}
+
+
+class _ExcerptFormResult {
+  const _ExcerptFormResult({
+    required this.text,
+    required this.type,
+    required this.color,
+    this.readerNote,
+  });
+  final String text;
+  final String type;
+  final String color;
+  final String? readerNote;
+}
+
+class _ExcerptFormDialog extends StatefulWidget {
+  const _ExcerptFormDialog({
+    required this.initialText,
+    required this.snapshot,
+    required this.initialType,
+    required this.initialColor,
+  });
+  final String initialText;
+  final Uint8List? snapshot;
+  final String initialType;
+  final String initialColor;
+
+  @override
+  State<_ExcerptFormDialog> createState() => _ExcerptFormDialogState();
+}
+
+class _ExcerptFormDialogState extends State<_ExcerptFormDialog> {
+  late final TextEditingController _content =
+      TextEditingController(text: widget.initialText);
+  late final TextEditingController _note = TextEditingController();
+  late String _type = notesType.any((e) => e.type == widget.initialType)
+      ? widget.initialType
+      : notesType.first.type;
+  late String _color = notesColors.contains(widget.initialColor)
+      ? widget.initialColor
+      : notesColors.first;
+
+  @override
+  void dispose() {
+    _content.dispose();
+    _note.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    String t(String zh, String en) => ModuStrings.text(context, zh, en);
+    return AlertDialog(
+      scrollable: true,
+      title: Text(t('保存为摘录', 'Save excerpt')),
+      content: SizedBox(
+        width: 520,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (widget.snapshot != null) ...[
+                Center(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 140),
+                      child: Image.memory(widget.snapshot!,
+                          fit: BoxFit.contain, gaplessPlayback: true),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              TextField(
+                key: const ValueKey('excerpt-content'),
+                controller: _content,
+                maxLines: 4,
+                maxLength: 10000,
+                decoration: InputDecoration(
+                  border: const OutlineInputBorder(),
+                  labelText: t('摘录文字', 'Excerpt text'),
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+              const SizedBox(height: 4),
+              Text(t('标记样式', 'Mark style'),
+                  style: Theme.of(context).textTheme.labelLarge),
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  for (final option in notesType)
+                    IconButton(
+                      tooltip: option.type,
+                      onPressed: () => setState(() => _type = option.type),
+                      icon: Icon(
+                        option.icon,
+                        color: _type == option.type
+                            ? Theme.of(context).colorScheme.primary
+                            : Colors.grey,
+                      ),
+                    ),
+                  const SizedBox(width: 8),
+                  for (final color in notesColors)
+                    IconButton(
+                      onPressed: () => setState(() => _color = color),
+                      padding: const EdgeInsets.all(4),
+                      constraints: const BoxConstraints(),
+                      icon: Icon(
+                        _color == color
+                            ? Icons.check_circle
+                            : Icons.circle,
+                        size: 22,
+                        color: Color(int.parse('0x99$color')),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                key: const ValueKey('excerpt-note'),
+                controller: _note,
+                maxLines: 3,
+                maxLength: 2000,
+                decoration: InputDecoration(
+                  border: const OutlineInputBorder(),
+                  labelText: t('想法（可选）', 'Thoughts (optional)'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(t('取消', 'Cancel')),
+        ),
+        FilledButton(
+          key: const ValueKey('save-excerpt-confirm'),
+          onPressed: _content.text.trim().isEmpty
+              ? null
+              : () => Navigator.pop(
+                  context,
+                  _ExcerptFormResult(
+                    text: _content.text,
+                    type: _type,
+                    color: _color,
+                    readerNote: _note.text,
+                  )),
+          child: Text(t('保存', 'Save')),
+        ),
+      ],
+    );
+  }
 }

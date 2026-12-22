@@ -43,7 +43,7 @@ hideLegacyImport recentReadFirstWhenFileNameSort autoCheckUpdateOnLaunch'''
     for (final key
         in '''themeColor awakeTime dailyCheckInMinutes pageTurningType aiRpm aiMaxTokens aiContextTurns maxAiCacheCount
 readingSyncMinutes excerptShareColorIndex excerptShareBgimgIndex httpProxyPort customCssDefaultIndex scrollPagePercent selectionSearchZoomPercent webTranslationZoomPercent eInkRefreshPages ocrPrecachePages ocrPageTimeoutSeconds
-bookshelfGridColumns bookshelfGridRows recentReadWindowDays coverMaxWidth coverMaxHeight coverJpegQuality coverMinCompressBytes'''
+bookshelfGridColumns bookshelfGridRows notesGridColumns notesGridRows recentReadWindowDays coverMaxWidth coverMaxHeight coverJpegQuality coverMinCompressBytes'''
             .split(RegExp(r'\s+')))
       key: 'int',
     for (final key
@@ -57,7 +57,7 @@ pageFooterLeftMargin pageFooterRightMargin pageFooterFontSize aiPanelWidth aiPan
 pageTurnStyle translateService translateFrom translateTo fullTextTranslateService fullTextTranslateFrom
 fullTextTranslateTo translationAiService classicalTranslationEngine classicalTranslationDirection classicalTranslationAiService readerToolbar readingRules chapterSplitCustomRules chapterSplitSelectedRuleId
 selectedAiService vectorModelMode vectorLocalModelId vectorModelDownloadSource vectorModelConfig aiProviders ocrModelId ocrModelDownloadSource
-userPrompts readAnySkillStates readAnySkillPrompts pageTurnMode customPageTurnConfig bookshelfFolderStyle
+userPrompts readAnySkillStates readAnySkillPrompts pageTurnMode customPageTurnConfig bookshelfFolderStyle notesLayoutMode
 readingInfo onlineTtsService sortField sortOrder notesViewSortField notesViewSortDirection notesExportSortField
 notesExportSortDirection excerptShareTemplate writingMode translationMode httpProxyHost httpProxyTestUrl
 customCSS customCssProfiles customCssDefaultIndices textAlignment bgimgFit aiPanelPosition codeHighlightTheme aiChatDisplayMode

@@ -17,7 +17,8 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 // Current app database version
 // v10: 多刷阅读统计（tb_reading_rounds + tb_books.current_round + tb_reading_time.round）
 // v11: 书籍备注/书评（tb_books.review）
-const int currentDbVersion = 11;
+// v12: PDF/扫描版摘录原图快照（tb_notes.excerpt_snapshot）
+const int currentDbVersion = 12;
 
 const createBookSQL = '''
 CREATE TABLE tb_books (
@@ -526,6 +527,17 @@ class DBHelper {
     // v11：书籍备注/书评（tb_books.review，可空）
     if (oldVersion < 11) {
       await db.execute("ALTER TABLE tb_books ADD COLUMN review TEXT");
+    }
+
+    // v12：PDF/扫描版摘录原图快照（tb_notes.excerpt_snapshot，可空）
+    // RowSyncStore.install() above may already add the column on fresh or
+    // legacy installs, so this migration must stay idempotent.
+    if (oldVersion < 12) {
+      final columns = await db.rawQuery('PRAGMA table_info(tb_notes)');
+      if (!columns.any((row) => row['name'] == 'excerpt_snapshot')) {
+        await db.execute(
+            "ALTER TABLE tb_notes ADD COLUMN excerpt_snapshot TEXT");
+      }
     }
 
     if (oldVersion != 0 && Prefs().webdavStatus) {

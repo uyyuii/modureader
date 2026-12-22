@@ -7,6 +7,7 @@ class BookNote {
   String type;
   String color;
   String? readerNote;
+  String? excerptSnapshot;
   DateTime? createTime;
   DateTime updateTime;
   // Local optimistic-write baseline, deliberately excluded from serialization.
@@ -35,6 +36,7 @@ class BookNote {
     required this.type,
     required this.color,
     this.readerNote,
+    this.excerptSnapshot,
     this.createTime,
     required this.updateTime,
   });
@@ -49,6 +51,7 @@ class BookNote {
       'type': type,
       'color': color,
       'reader_note': readerNote,
+      'excerpt_snapshot': excerptSnapshot,
       'create_time': createTime?.toIso8601String(),
       'update_time': updateTime.toIso8601String(),
     };
@@ -78,6 +81,7 @@ class BookNote {
       type: map['type'] as String? ?? '',
       color: map['color'] as String? ?? '',
       readerNote: map['reader_note'] as String?,
+      excerptSnapshot: map['excerpt_snapshot'] as String?,
       createTime:
           createTimeString != null ? DateTime.tryParse(createTimeString) : null,
       updateTime: updateTimeString != null

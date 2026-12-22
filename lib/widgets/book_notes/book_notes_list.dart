@@ -343,23 +343,25 @@ class BookNotesList extends ConsumerWidget {
     BookNote bookNote,
   ) {
     final notifier = ref.read(bookNotesControllerProvider(book).notifier);
+    void openOriginal() {
+      final anchor = DocumentReflowAnchor.parse(bookNote.cfi);
+      if (anchor == null) return;
+      if (reading) {
+        epubPlayerKey.currentState?.goToCfi(anchor.originalReference);
+      } else {
+        pushToReadingPage(ref, context, book, cfi: anchor.originalReference);
+      }
+    }
+
+    final hasSnapshot = bookNote.excerptSnapshot?.isNotEmpty == true;
     return BookNoteTile(
       note: bookNote,
-      onViewOriginal: state.isSelecting
-          ? null
-          : () {
-              final anchor = DocumentReflowAnchor.parse(bookNote.cfi);
-              if (anchor == null) return;
-              if (reading) {
-                epubPlayerKey.currentState?.goToCfi(anchor.originalReference);
-              } else {
-                pushToReadingPage(ref, context, book,
-                    cfi: anchor.originalReference);
-              }
-            },
+      onViewOriginal: state.isSelecting ? null : openOriginal,
       onTap: () {
         if (state.isSelecting) {
           notifier.toggleSelection(bookNote);
+        } else if (hasSnapshot && DocumentReflowAnchor.parse(bookNote.cfi) != null) {
+          openOriginal();
         } else {
           if (reading) {
             epubPlayerKey.currentState?.goToCfi(bookNote.cfi);
@@ -548,6 +550,7 @@ class BookNotesList extends ConsumerWidget {
                       type: currentType,
                       color: currentColor,
                       readerNote: noteController.text.trim(),
+                      excerptSnapshot: bookNote.excerptSnapshot,
                       createTime: bookNote.createTime,
                       updateTime: DateTime.now(),
                     )..inheritVersion(bookNote);

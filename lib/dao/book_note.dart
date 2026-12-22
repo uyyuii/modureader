@@ -36,6 +36,7 @@ class BookNoteDao extends BaseDao {
       final existing = duplicates.last;
       bookNote.id = existing.id;
       bookNote.readerNote ??= existing.readerNote;
+      bookNote.excerptSnapshot ??= existing.excerptSnapshot;
       bookNote.createTime = existing.createTime;
       bookNote.inheritVersion(existing);
       await updateBookNoteById(bookNote);

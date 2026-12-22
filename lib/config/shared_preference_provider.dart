@@ -3000,6 +3000,40 @@ class Prefs extends ChangeNotifier {
     notifyListeners();
   }
 
+  // Custom build: notes tab layout (list rows / cover grid with custom rows/cols)
+  String get notesLayoutMode {
+    return prefs.getString('notesLayoutMode') == 'grid' ? 'grid' : 'list';
+  }
+
+  set notesLayoutMode(String value) {
+    prefs.setString('notesLayoutMode', value == 'grid' ? 'grid' : 'list');
+    notifyListeners();
+  }
+
+  int get notesGridColumns {
+    final value = prefs.getInt('notesGridColumns') ?? 0;
+    if (value < 0 || value > 10) return 0;
+    return value;
+  }
+
+  set notesGridColumns(int value) {
+    final normalized = value < 0 ? 0 : (value > 10 ? 10 : value);
+    prefs.setInt('notesGridColumns', normalized);
+    notifyListeners();
+  }
+
+  int get notesGridRows {
+    final value = prefs.getInt('notesGridRows') ?? 0;
+    if (value < 0 || value > 8) return 0;
+    return value;
+  }
+
+  set notesGridRows(int value) {
+    final normalized = value < 0 ? 0 : (value > 8 ? 8 : value);
+    prefs.setInt('notesGridRows', normalized);
+    notifyListeners();
+  }
+
   NotesSortField get notesViewSortFieldPref {
     final stored = prefs.getString('notesViewSortField');
     return NotesSortField.values.firstWhere(

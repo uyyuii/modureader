@@ -1,9 +1,12 @@
+import 'dart:io';
+
 import 'package:anx_reader/constants/note_annotations.dart';
 import 'package:anx_reader/models/book_note.dart';
 import 'package:anx_reader/utils/time_to_human.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:flutter/material.dart';
 import 'package:anx_reader/service/ocr/document_reflow_store.dart';
+import 'package:anx_reader/service/notes/excerpt_snapshot_store.dart';
 import 'package:anx_reader/l10n/modu_strings.dart';
 
 class BookNoteTile extends StatelessWidget {
@@ -59,6 +62,14 @@ class BookNoteTile extends StatelessWidget {
               padding: const EdgeInsets.only(left: 10, right: 10, top: 10),
               child: _buildIcon(iconColor),
             ),
+            if (note.excerptSnapshot?.isNotEmpty == true)
+              Padding(
+                padding: const EdgeInsets.only(right: 10, top: 4),
+                child: _ExcerptThumbnail(
+                  relativePath: note.excerptSnapshot!,
+                  onTap: onViewOriginal ?? onTap,
+                ),
+              ),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -129,6 +140,61 @@ class BookNoteTile extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+
+class _ExcerptThumbnail extends StatefulWidget {
+  const _ExcerptThumbnail({required this.relativePath, this.onTap});
+  final String relativePath;
+  final VoidCallback? onTap;
+
+  @override
+  State<_ExcerptThumbnail> createState() => _ExcerptThumbnailState();
+}
+
+class _ExcerptThumbnailState extends State<_ExcerptThumbnail> {
+  Future<File?>? _file;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ExcerptThumbnail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.relativePath != widget.relativePath) _load();
+  }
+
+  void _load() {
+    _file = NoteExcerptSnapshotStore.resolve(widget.relativePath);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<File?>(
+      future: _file,
+      builder: (context, snapshot) {
+        final file = snapshot.data;
+        if (file == null) return const SizedBox.shrink();
+        return GestureDetector(
+          onTap: widget.onTap,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: Image.file(
+              file,
+              width: 96,
+              height: 72,
+              fit: BoxFit.cover,
+              cacheWidth: 192,
+              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+            ),
+          ),
+        );
+      },
     );
   }
 }

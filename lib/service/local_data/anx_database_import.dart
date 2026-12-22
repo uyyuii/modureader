@@ -388,6 +388,9 @@ class AnxDatabaseImport {
             ])
               field: row[field],
             'book_id': book,
+            // A fresh sync v10 note payload must carry the nullable excerpt
+            // snapshot field before strict validation.
+            'excerpt_snapshot': null,
           });
     }
     final times = <String, Map<String, Object?>>{};

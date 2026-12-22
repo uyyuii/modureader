@@ -183,6 +183,7 @@ class ExcerptMenuState extends State<ExcerptMenu> {
       type: resolvedType,
       color: resolvedColor,
       readerNote: existingNote?.readerNote,
+      excerptSnapshot: existingNote?.excerptSnapshot,
       createTime: existingNote?.createTime ?? now,
       updateTime: now,
     );

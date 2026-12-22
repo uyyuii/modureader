@@ -155,6 +155,7 @@ Future<Database> fixture(
       'ALTER TABLE tb_reading_time ADD COLUMN round INTEGER NOT NULL DEFAULT 1');
   await db.execute(createReadingRoundSQL);
   await db.execute('ALTER TABLE tb_notes ADD COLUMN reader_note TEXT');
+  await db.execute('ALTER TABLE tb_notes ADD COLUMN excerpt_snapshot TEXT');
   await db.insert('tb_groups', {'id': 0, 'name': 'Root', 'is_deleted': 0});
   await db.insert('tb_books', bookRow(bookId));
   await db.setVersion(7);

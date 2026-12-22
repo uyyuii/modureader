@@ -44,6 +44,7 @@ syncPreviewBeforeSync readingTimedSync readingSyncMinutes''',
   'remote-library-webdav': 'remoteLibraryConnection remoteLibraryViewOptions',
   'notes': '''quickMarkShowMenu autoMarkSelection doubleClickDeleteMark annotationType annotationColor
 notesViewSortField notesViewSortDirection notesExportSortField notesExportSortDirection
+notesLayoutMode notesGridColumns notesGridRows
 notesExportMergeChapters excerptShareTemplate excerptShareColorIndex excerptShareBgimgIndex''',
   'statistics': 'statisticsDashboardTiles historyOpenBookDirectly',
   'network': 'httpProxyEnabled httpProxyHost httpProxyPort httpProxyTestUrl',

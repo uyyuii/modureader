@@ -18,13 +18,15 @@ import 'package:anx_reader/utils/log/common.dart';
 class RowSyncArchive {
   static const format = 1;
 
-  /// Transport schema version. v9 adds `time.round`, `round` and `review` kinds.
+  /// Transport schema version. v9 adds `time.round`, `round` and `review`
+  /// kinds; v10 adds `note.excerpt_snapshot` for scanned-page excerpts.
   ///
   /// The remote file name intentionally stays `database8.db`: old clients must
   /// READ the new archive and stop with "不支持的同步数据库版本" instead of
   /// silently creating a second, diverging archive under a new name.
-  static const databaseVersion = 9;
+  static const databaseVersion = 10;
   static const legacyVersion = 8;
+  static const legacyVersions = {8, 9};
 
   static Future<void> write(String path, List<RowSyncRecord> records,
           {Directory? databaseDirectory}) =>
@@ -70,7 +72,8 @@ class RowSyncArchive {
           narration TEXT,
           PRIMARY KEY(kind,sync_id))''');
         for (final raw in records) {
-          final record = normalizeSyncReadingPosition(raw);
+          final record =
+              normalizeNoteFields(normalizeSyncReadingPosition(raw));
           RowSyncStore.validate(record);
           await txn.insert(syncRecordsTable, record.toMap());
         }
@@ -145,12 +148,12 @@ class RowSyncArchive {
         return await RowSyncStore(db).snapshot();
       }
       if (version != databaseVersion) {
-        if (version != legacyVersion) {
+        if (!legacyVersions.contains(version)) {
           throw const FormatException('不支持的同步数据库版本');
         }
-        // v8 has no round records and its time payloads have no `round`.
-        // RowSyncRecord.fromMap() defaults time.round to 1, so the read is a
-        // pure in-memory upgrade; the caller decides when to publish v9.
+        // v8 has no round records/time.round; v9 has no note.excerpt_snapshot.
+        // RowSyncRecord.fromMap() supplies those defaults, so the read is a
+        // pure in-memory upgrade; the caller decides when to publish v10.
       }
       final manifest = await db.query('modu_sync_manifest');
       if (manifest.length != 1 || manifest.single['format'] != format) {
@@ -218,7 +221,8 @@ class RowSyncEngine {
 
   /// Keep the pre-v9 bytes before the first v9 publish. The name is stable
   /// (`database8.db`) so old clients fail closed instead of forking the cloud.
-  Future<void> _keepLegacyArchiveBackup(String source, int attempt) async {
+  Future<void> _keepLegacyArchiveBackup(
+      String source, int attempt, int version) async {
     final directory = durableDirectory ?? cache;
     await directory.create(recursive: true);
     final stamp = DateTime.now()
@@ -226,9 +230,11 @@ class RowSyncEngine {
         .toIso8601String()
         .replaceAll(':', '-')
         .replaceAll('.', '-');
-    final target = p.join(directory.path, 'sync-v8-backup-$stamp-$attempt.db');
+    final target =
+        p.join(directory.path, 'sync-v$version-backup-$stamp-$attempt.db');
     await File(source).copy(target);
-    AnxLog.info('Sync: pre-v9 remote archive backup kept at $target');
+    AnxLog.info(
+        'Sync: pre-v$databaseVersion remote archive v$version backup kept at $target');
   }
 
   Future<RowSyncOutcome> synchronize() async {
@@ -271,8 +277,8 @@ class RowSyncEngine {
         return outcome;
       }
 
-      // Read-only version gate BEFORE any asset/log write. A v9+ client must
-      // never touch a cloud archive written by a future/uncoordinated format.
+      // Read-only version gate BEFORE any asset/log write. A current client
+      // must never touch a cloud archive written by a future/uncoordinated format.
       await _preflightRemoteVersion(staging);
       if (onPreview == null) {
         await beforePublish?.call();
@@ -322,11 +328,12 @@ class RowSyncEngine {
             throw FormatException(
                 '云端同步数据版本过新（v$remoteVersion），本机未做任何写入；请升级本机客户端');
           }
-          if (remoteVersion == RowSyncArchive.legacyVersion) {
+          if (remoteVersion != null &&
+              remoteVersion < RowSyncArchive.databaseVersion) {
             legacyArchive = true;
-            // Keep the exact v8 bytes we are about to migrate. Recovery never
-            // depends on the network, and old clients can still be restored.
-            await _keepLegacyArchiveBackup(download, attempt);
+            // Keep the exact older bytes we are about to migrate. Recovery
+            // never depends on the network, and old clients can still restore.
+            await _keepLegacyArchiveBackup(download, attempt, remoteVersion);
           }
           remoteRecords =
               await RowSyncArchive.read(download, legacy: remote == null);

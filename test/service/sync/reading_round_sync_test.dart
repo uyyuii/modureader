@@ -126,7 +126,7 @@ void main() {
 
       final upgraded = '${temp.path}/v9.db';
       await RowSyncArchive.write(upgraded, records);
-      expect(await RowSyncArchive.versionOf(upgraded), 9);
+      expect(await RowSyncArchive.versionOf(upgraded), 10);
       expect((await RowSyncArchive.read(upgraded)).single.data['round'], 1);
     } finally {
       await temp.delete(recursive: true);
@@ -332,7 +332,7 @@ void main() {
       await RowSyncArchive.write(path, await RowSyncStore(seed).snapshot());
       final raw = await databaseFactoryFfi.openDatabase(path,
           options: OpenDatabaseOptions(singleInstance: false));
-      await raw.setVersion(10);
+      await raw.setVersion(11);
       await raw.close();
       final client = MemorySyncClient()
         ..files['modu/database8.db'] = await File(path).readAsBytes();
@@ -389,7 +389,7 @@ void main() {
 
       final upgraded = '${temp.path}/upgraded.db';
       await File(upgraded).writeAsBytes(client.files['modu/database8.db']!);
-      expect(await RowSyncArchive.versionOf(upgraded), 9);
+      expect(await RowSyncArchive.versionOf(upgraded), 10);
       final migrated = await RowSyncArchive.read(upgraded);
       expect(migrated.map((record) => record.kind), contains('round'));
       final time = migrated.singleWhere((record) => record.kind == 'time');

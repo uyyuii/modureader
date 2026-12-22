@@ -39,6 +39,7 @@ void validateSettingsValue(String key, dynamic value,
     'classicalTranslationEngine': ['ai', 'baidu', 'microsoft'],
     'classicalTranslationDirection': ['toModern', 'toClassical'],
     'appLayoutMode': ['auto', 'wide', 'narrow'],
+    'notesLayoutMode': ['list', 'grid'],
     'syncProtocol': ['webdav', 's3'],
     'pageTurnStyle': ['noAnimation', 'slide', 'scroll'],
     'pageTurnMode': ['simple', 'custom'],
@@ -82,6 +83,13 @@ void validateSettingsValue(String key, dynamic value,
         config['italic'] is! bool) {
       throw const FormatException('Invalid translation text style');
     }
+  }
+  if (key == 'notesGridColumns' &&
+      (value is! int || value < 0 || value > 10)) {
+    throw const FormatException('Invalid notes grid columns');
+  }
+  if (key == 'notesGridRows' && (value is! int || value < 0 || value > 8)) {
+    throw const FormatException('Invalid notes grid rows');
   }
   if (key == 'eInkRefreshPages' &&
       (value is! int || value < 0 || value > 100)) {

@@ -39,7 +39,8 @@ const _fields = <String, List<String>>{
     'color',
     'create_time',
     'update_time',
-    'reader_note'
+    'reader_note',
+    'excerpt_snapshot'
   ],
   'time': ['book_id', 'date', 'reading_time', 'round'],
   // Reading rounds are synced as their own kind. `total_reading_time` is
@@ -107,6 +108,7 @@ class RowSyncStore {
     await db.execute(
         'CREATE TABLE $_control (applying INTEGER NOT NULL, clock INTEGER NOT NULL)');
     await db.insert(_control, {'applying': 0, 'clock': 0});
+    await ensureNoteExcerptColumn(db);
     await db.execute('''CREATE TABLE $syncRecordsTable (
       kind TEXT NOT NULL, sync_id TEXT NOT NULL, local_id INTEGER,
       clock INTEGER NOT NULL, revision TEXT NOT NULL, deleted INTEGER NOT NULL,
@@ -201,6 +203,15 @@ class RowSyncStore {
     await db.execute(
         'UPDATE $_control SET clock=COALESCE((SELECT MAX(clock) FROM $syncRecordsTable),0)');
     await ensureReviews(db);
+  }
+
+  /// v12 migration for legacy archives imported before the app schema upgrade:
+  /// the sync payload includes excerpt_snapshot, so the temp table must have it.
+  static Future<void> ensureNoteExcerptColumn(DatabaseExecutor db) async {
+    if (!await _tableExists(db, 'tb_notes')) return;
+    final columns = await db.rawQuery('PRAGMA table_info(tb_notes)');
+    if (columns.any((row) => row['name'] == 'excerpt_snapshot')) return;
+    await db.execute('ALTER TABLE tb_notes ADD COLUMN excerpt_snapshot TEXT');
   }
 
   static String? _filter(String kind) => switch (kind) {
@@ -495,19 +506,21 @@ class RowSyncStore {
       List<RowSyncRecord> pendingRecords = const [],
       SyncConflictResolution resolution =
           SyncConflictResolution.newest}) async {
-    remote = remote.map(normalizeRoundFields).toList();
-    for (final record in [...remote, ...pendingRecords]) {
+    remote = remote
+        .map((record) => normalizeNoteFields(normalizeRoundFields(record)))
+        .toList();
+    final pending = pendingRecords
+        .map((record) => normalizeNoteFields(normalizeRoundFields(record)))
+        .toList();
+    for (final record in [...remote, ...pending]) {
       validate(record);
     }
     return db.transaction((txn) async {
       final local = await _snapshot(txn);
       var merged = mergeSyncRecords(
-          local,
-          pendingRecords.isEmpty
-              ? remote
-              : mergeSyncRecords(remote, pendingRecords));
+          local, pending.isEmpty ? remote : mergeSyncRecords(remote, pending));
       if (resolution != SyncConflictResolution.newest) {
-        final maxClock = [...local, ...remote, ...pendingRecords].fold<int>(
+        final maxClock = [...local, ...remote, ...pending].fold<int>(
             0, (value, record) => value > record.clock ? value : record.clock);
         await txn
             .rawUpdate('UPDATE $_control SET clock=MAX(clock,?)', [maxClock]);
@@ -819,6 +832,11 @@ class RowSyncStore {
         }
         SyncPaths.data(cover);
       }
+    }
+    if (r.kind == 'note' &&
+        r.data['excerpt_snapshot'] != null &&
+        r.data['excerpt_snapshot'] is! String) {
+      throw const FormatException('摘录快照路径无效');
     }
     if (r.kind == 'time' &&
         (r.data['reading_time'] is! int ||
