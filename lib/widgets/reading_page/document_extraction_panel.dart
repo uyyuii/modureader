@@ -549,6 +549,70 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
     return bytes;
   }
 
+  DocumentImageRect _selectedRegionRect() {
+    final r = _region;
+    return DocumentImageRect(r.left, r.top, math.max(0.001, r.width),
+        math.max(0.001, r.height));
+  }
+
+  /// Saves the framed area as an image-only excerpt without running OCR.
+  /// A user can still type optional text or thoughts in the confirmation dialog.
+  Future<void> _saveRegionImageExcerpt() async {
+    final saver = widget.onSaveExcerpt;
+    if (saver == null || _busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final region = _selectedRegionRect();
+      final snapshot = await _renderExcerptSnapshot(region);
+      if (snapshot == null) {
+        throw const FormatException('Invalid excerpt snapshot');
+      }
+      if (!mounted) return;
+      setState(() => _busy = false);
+      final form = await showDialog<_ExcerptFormResult>(
+          context: context,
+          builder: (_) => _ExcerptFormDialog(
+                initialText: '',
+                snapshot: snapshot,
+                initialType: Prefs().annotationType,
+                initialColor: Prefs().annotationColor,
+                allowEmptyText: true,
+              ));
+      if (!mounted || form == null) return;
+      setState(() {
+        _busy = true;
+        _error = null;
+      });
+      final content = form.text.trim();
+      // A synthetic revision keeps the anchor valid for original-page preview
+      // while never matching OCR text ranges in reflowed reading.
+      final anchor = DocumentReflowAnchor(_page, false, '0' * 64, 0, 1,
+          rects: [region]);
+      final note = form.readerNote?.trim();
+      await saver(DocumentExcerpt(
+        page: _page,
+        text: content,
+        anchor: anchor.encode(),
+        type: form.type,
+        color: form.color,
+        readerNote: (note?.isEmpty ?? true) ? null : note,
+        snapshot: snapshot,
+      ));
+      if (!mounted) return;
+      AnxToast.show(t('已保存为图片摘录', 'Saved as an image excerpt'));
+    } catch (_) {
+      if (mounted) {
+        AnxToast.show(t('图片摘录保存失败，请重试。',
+            'Could not save the image excerpt. Please retry.'));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _saveCurrentExcerpt() async {
     final saver = widget.onSaveExcerpt;
     if (saver == null || _busy) return;
@@ -705,14 +769,26 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
                                   right: 0,
                                   bottom: 16,
                                   child: Center(
-                                      child: FilledButton.icon(
-                                          key: const ValueKey(
-                                              'excerpt-region-button'),
-                                          onPressed: _recognizeRegionExcerpt,
-                                          icon: const Icon(Icons.crop_free,
-                                              size: 18),
-                                          label: Text(t('识别并摘录',
-                                              'Recognize & excerpt'))))),
+                                      child: Wrap(
+                                          spacing: 12,
+                                          alignment: WrapAlignment.center,
+                                          children: [
+                                        FilledButton.tonalIcon(
+                                            key: const ValueKey(
+                                                'excerpt-image-button'),
+                                            onPressed: _saveRegionImageExcerpt,
+                                            icon: const Icon(Icons.crop, size: 18),
+                                            label: Text(t('截取到笔记',
+                                                'Save crop to notes'))),
+                                        FilledButton.icon(
+                                            key: const ValueKey(
+                                                'excerpt-region-button'),
+                                            onPressed: _recognizeRegionExcerpt,
+                                            icon: const Icon(Icons.crop_free,
+                                                size: 18),
+                                            label: Text(t('识别并摘录',
+                                                'Recognize & excerpt'))),
+                                      ]))),
                           ]);
                         })),
           if (_busy)
@@ -1035,11 +1111,13 @@ class _ExcerptFormDialog extends StatefulWidget {
     required this.snapshot,
     required this.initialType,
     required this.initialColor,
+    this.allowEmptyText = false,
   });
   final String initialText;
   final Uint8List? snapshot;
   final String initialType;
   final String initialColor;
+  final bool allowEmptyText;
 
   @override
   State<_ExcerptFormDialog> createState() => _ExcerptFormDialogState();
@@ -1096,7 +1174,9 @@ class _ExcerptFormDialogState extends State<_ExcerptFormDialog> {
                 maxLength: 10000,
                 decoration: InputDecoration(
                   border: const OutlineInputBorder(),
-                  labelText: t('摘录文字', 'Excerpt text'),
+                  labelText: widget.allowEmptyText
+                      ? t('摘录文字（可选）', 'Excerpt text (optional)')
+                      : t('摘录文字', 'Excerpt text'),
                 ),
                 onChanged: (_) => setState(() {}),
               ),
@@ -1155,7 +1235,7 @@ class _ExcerptFormDialogState extends State<_ExcerptFormDialog> {
         ),
         FilledButton(
           key: const ValueKey('save-excerpt-confirm'),
-          onPressed: _content.text.trim().isEmpty
+          onPressed: _content.text.trim().isEmpty && !widget.allowEmptyText
               ? null
               : () => Navigator.pop(
                   context,

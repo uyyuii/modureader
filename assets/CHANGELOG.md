@@ -1,10 +1,22 @@
 # Modu changelog
 
-Latest stable: **1.3.48+10215**. Updated 2026-12-22.
+Latest stable: **1.3.49+10216**. Updated 2026-12-23.
 
 [Settings](../docs/SETTINGS.md) · [中文设置指南](../docs/SETTINGS_zh.md) · [Published releases](https://github.com/sobranie2406/modureader/releases)
 
 Older sections retain their original version scope; they are not current acceptance reports.
+
+## 1.3.49
+
+### English
+
+- Feat(reader): Add "Save crop to notes" when framing a scanned PDF or image page, saving the selected area directly as an image excerpt without running OCR; text and thoughts stay optional.
+- Feat(notes): Show image-only excerpts as a larger, uncropped preview in the notes list while tapping still opens the original page with the framed highlight.
+
+### 简体中文
+
+- Feat(reader): 扫描版 PDF 或图片页框选区域时新增「截取到笔记」，无需文字识别即可直接把所选区域保存为图片摘录，文字与想法仍可选填。
+- Feat(notes): 纯图片摘录在笔记列表中以更大的完整预览展示，点击仍可打开原页并高亮框选区域。
 
 ## 1.3.48
 

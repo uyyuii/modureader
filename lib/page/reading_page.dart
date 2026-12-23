@@ -1689,6 +1689,9 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                 bookMd5: (active.book.md5 ?? '').toLowerCase(),
                 bytes: excerpt.snapshot!);
           }
+          if (excerpt.text.trim().isEmpty && snapshot == null) {
+            throw StateError('Excerpt snapshot unavailable');
+          }
           final now = DateTime.now();
           final note = BookNote(
             bookId: active.book.id,

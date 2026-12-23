@@ -41,6 +41,8 @@ class BookNoteTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final iconColor = Color(int.tryParse('0xaa${note.color}') ?? 0xaa555555);
     final anchor = DocumentReflowAnchor.parse(note.cfi);
+    final hasSnapshot = note.excerptSnapshot?.isNotEmpty == true;
+    final imageOnly = hasSnapshot && note.content.trim().isEmpty;
     final infoStyle = const TextStyle(
       fontSize: 14,
       color: Colors.grey,
@@ -62,7 +64,7 @@ class BookNoteTile extends StatelessWidget {
               padding: const EdgeInsets.only(left: 10, right: 10, top: 10),
               child: _buildIcon(iconColor),
             ),
-            if (note.excerptSnapshot?.isNotEmpty == true)
+            if (hasSnapshot && !imageOnly)
               Padding(
                 padding: const EdgeInsets.only(right: 10, top: 4),
                 child: _ExcerptThumbnail(
@@ -74,12 +76,19 @@ class BookNoteTile extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    note.content,
-                    style: const TextStyle(
-                      fontSize: 16,
+                  if (imageOnly)
+                    _ExcerptThumbnail(
+                      relativePath: note.excerptSnapshot!,
+                      onTap: onViewOriginal ?? onTap,
+                      large: true,
+                    )
+                  else
+                    Text(
+                      note.content,
+                      style: const TextStyle(
+                        fontSize: 16,
+                      ),
                     ),
-                  ),
                   if (note.readerNote != null && note.readerNote!.isNotEmpty)
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -146,9 +155,13 @@ class BookNoteTile extends StatelessWidget {
 
 
 class _ExcerptThumbnail extends StatefulWidget {
-  const _ExcerptThumbnail({required this.relativePath, this.onTap});
+  const _ExcerptThumbnail(
+      {required this.relativePath, this.onTap, this.large = false});
   final String relativePath;
   final VoidCallback? onTap;
+
+  /// Image-only excerpts have no text, so the crop becomes the main content.
+  final bool large;
 
   @override
   State<_ExcerptThumbnail> createState() => _ExcerptThumbnailState();
@@ -180,6 +193,24 @@ class _ExcerptThumbnailState extends State<_ExcerptThumbnail> {
       builder: (context, snapshot) {
         final file = snapshot.data;
         if (file == null) return const SizedBox.shrink();
+        if (widget.large) {
+          return GestureDetector(
+            onTap: widget.onTap,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: SizedBox(
+                width: double.infinity,
+                height: 220,
+                child: Image.file(
+                  file,
+                  fit: BoxFit.contain,
+                  cacheWidth: 720,
+                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                ),
+              ),
+            ),
+          );
+        }
         return GestureDetector(
           onTap: widget.onTap,
           child: ClipRRect(
