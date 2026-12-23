@@ -1,10 +1,28 @@
 # Modu changelog
 
-Latest stable: **1.3.8+10175**. Updated 2026-11-07.
+Latest stable: **1.3.48+10215**. Updated 2026-12-22.
 
 [Settings](../docs/SETTINGS.md) · [中文设置指南](../docs/SETTINGS_zh.md) · [Published releases](https://github.com/sobranie2406/modureader/releases)
 
 Older sections retain their original version scope; they are not current acceptance reports.
+
+## 1.3.48
+
+### English
+
+- Feat(bookshelf): Offer an optional checkbox when deleting original files to clear that book's reading history while keeping total time, calendar, streak and other aggregate statistics.
+- Feat(reader): Add PDF page direction (up/down, left-to-right, right-to-left) and mode (single page, continuous scroll) combinations with global defaults and per-book overrides; the global default stays left-to-right single page.
+- Feat(reader): Support horizontal and right-to-left continuous PDF scrolling in addition to vertical scrolling.
+- Feat(reader): Unify EPUB footnote taps, including plain links without refinement markup, to open the popup bubble instead of jumping to end notes.
+- Fix(changelog): Write release notes for every update so the in-app update dialog always shows the current changes.
+
+### 简体中文
+
+- Feat(bookshelf): 删除原文件时可勾选同时删除本书阅读历史记录，仅隐藏历史明细，累计时长、日历、打卡等汇总统计保留。
+- Feat(reader): PDF 翻页新增方向（上下、左右、右左）与模式（单页、连续）组合，支持全局默认与本书单独生效；全局默认保持左右+单页。
+- Feat(reader): PDF 连续卷轴新增左右与右左横向滚动，与上下卷轴并存。
+- Feat(reader): 统一 EPUB 脚注点击（含未精排的普通脚注链接）为弹窗气泡显示，不再跳转到文末注释。
+- Fix(changelog): 每次版本更新都写入更新说明，应用内更新弹窗不再空白。
 
 ## 1.3.8
 

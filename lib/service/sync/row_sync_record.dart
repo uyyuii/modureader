@@ -66,9 +66,13 @@ RowSyncRecord normalizeNoteFields(RowSyncRecord record) {
 RowSyncRecord normalizeRoundFields(RowSyncRecord record) {
   if (record.deleted) return record;
   if (record.kind == 'time') {
-    if (record.data.containsKey('round')) return record;
+    if (record.data.containsKey('round') &&
+        record.data.containsKey('history_deleted')) return record;
+    final data = {...record.data};
+    data['round'] ??= 1;
+    data['history_deleted'] ??= 0;
     return RowSyncRecord(record.kind, record.id, record.clock, record.revision,
-        false, {...record.data, 'round': 1},
+        false, data,
         narration: record.narration);
   }
   if (record.kind == 'round') {

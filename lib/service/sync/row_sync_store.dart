@@ -42,7 +42,7 @@ const _fields = <String, List<String>>{
     'reader_note',
     'excerpt_snapshot'
   ],
-  'time': ['book_id', 'date', 'reading_time', 'round'],
+  'time': ['book_id', 'date', 'reading_time', 'round', 'history_deleted'],
   // Reading rounds are synced as their own kind. `total_reading_time` is
   // intentionally NOT synced: it is derived from the synced `time` rows so two
   // devices finishing the same round cannot fight over a stored total.
@@ -180,8 +180,8 @@ class RowSyncStore {
           if (kind != 'time') throw StateError('同步迁移发现重复的 $kind 标识，请先备份并检查书库');
           final existingId = previous.single['local_id'];
           await db.rawUpdate(
-              'UPDATE tb_reading_time SET reading_time = reading_time + ? WHERE id = ?',
-              [row['reading_time'], existingId]);
+              'UPDATE tb_reading_time SET reading_time = reading_time + ?, history_deleted = MAX(COALESCE(history_deleted, 0), COALESCE(?, 0)) WHERE id = ?',
+              [row['reading_time'], row['history_deleted'] ?? 0, existingId]);
           await db.delete('tb_reading_time', where: 'id = ?', whereArgs: [id]);
           continue;
         }
@@ -295,7 +295,10 @@ class RowSyncStore {
       if (rows.length != 1) throw StateError('同步记录缺少本地数据');
       final row = rows.single;
       final data = {for (final field in _fields[kind]!) field: row[field]};
-      if (kind == 'time' && data['round'] == null) data['round'] = 1;
+      if (kind == 'time') {
+        data['round'] ??= 1;
+        data['history_deleted'] ??= 0;
+      }
       if (kind == 'review' && data['review'] == null) data['review'] = '';
       for (final ref in (_refs[kind] ?? const <String, String>{}).entries) {
         final id = (data[ref.key] as num?)?.toInt();
@@ -420,9 +423,11 @@ class RowSyncStore {
         "SELECT name FROM sqlite_master WHERE type='trigger' AND name='modu_round_insert'");
     final timeTrigger = await db.rawQuery(
         "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='modu_time_update'");
-    final timeHasRound = timeTrigger.isNotEmpty &&
-        (timeTrigger.single['sql'] as String? ?? '').contains('NEW.round');
-    if (roundTrigger.isNotEmpty && timeHasRound) return;
+    final timeSql = timeTrigger.isNotEmpty
+        ? (timeTrigger.single['sql'] as String? ?? '') : '';
+    final timeHasRound = timeSql.contains('NEW.round');
+    final timeHasHistory = timeSql.contains('NEW.history_deleted');
+    if (roundTrigger.isNotEmpty && timeHasRound && timeHasHistory) return;
 
     for (final suffix in ['insert', 'update', 'delete']) {
       await db.execute('DROP TRIGGER IF EXISTS modu_time_$suffix');
@@ -846,6 +851,10 @@ class RowSyncStore {
     if (r.kind == 'time' &&
         (r.data['round'] is! int || (r.data['round'] as int) < 1)) {
       throw const FormatException('阅读轮次无效');
+    }
+    if (r.kind == 'time' &&
+        ![0, 1].contains(r.data['history_deleted'])) {
+      throw const FormatException('历史隐藏状态无效');
     }
     if (r.kind == 'round') {
       final number = r.data['round_number'];

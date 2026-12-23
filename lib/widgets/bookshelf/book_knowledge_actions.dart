@@ -6,6 +6,7 @@ import 'package:anx_reader/service/linked_books.dart';
 import 'package:anx_reader/l10n/modu_strings.dart';
 
 import 'package:anx_reader/dao/book.dart';
+import 'package:anx_reader/dao/reading_time.dart';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/providers/book_list.dart';
 import 'package:anx_reader/providers/sync_status.dart';
@@ -180,8 +181,9 @@ Future<bool> confirmAndDeleteBooksFromBookshelf(
   // imports at the private copy inside the app's own storage.
   final sourcePaths = list.map((book) => book.fileFullPath).toList();
   var mode = DeleteBookMode.referenceOnly;
+  var deleteHistory = false;
 
-  final confirmed = await showDialog<DeleteBookMode>(
+  final confirmed = await showDialog<({DeleteBookMode mode, bool deleteHistory})>(
     animationStyle: AppMotion.style,
     context: context,
     builder: (dialogContext) => StatefulBuilder(
@@ -197,6 +199,8 @@ Future<bool> confirmAndDeleteBooksFromBookshelf(
         final target = list.length == 1
             ? '《${list.first.title}》'
             : '所选的 ${list.length} 本书';
+        final clearsHistory =
+            mode == DeleteBookMode.deleteSource && deleteHistory;
         return AlertDialog(
           title: Text(title),
           content: SingleChildScrollView(
@@ -207,8 +211,12 @@ Future<bool> confirmAndDeleteBooksFromBookshelf(
                 Text(
                   ModuStrings.format(
                     dialogContext,
-                    '请选择对{target}的处理方式。阅读历史和封面缩略图会保留，本地索引会清除。',
-                    'Choose how to handle {target}. Reading history and cover thumbnails are kept; local indexes are cleared.',
+                    clearsHistory
+                        ? '请选择对{target}的处理方式。将同时清除本书的阅读历史记录，累计时长、日历和打卡等汇总统计会保留；封面缩略图保留，本地索引会清除。'
+                        : '请选择对{target}的处理方式。阅读历史和封面缩略图会保留，本地索引会清除。',
+                    clearsHistory
+                        ? 'Choose how to handle {target}. This book\'s reading history will be cleared while total time, calendar and streak statistics are kept; cover thumbnails are kept and local indexes are cleared.'
+                        : 'Choose how to handle {target}. Reading history and cover thumbnails are kept; local indexes are cleared.',
                     values: {'target': target},
                   ),
                 ),
@@ -265,6 +273,29 @@ Future<bool> confirmAndDeleteBooksFromBookshelf(
                     ),
                   ),
                 ),
+                if (mode == DeleteBookMode.deleteSource)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: deleteHistory,
+                    onChanged: (value) {
+                      if (value != null) setState(() => deleteHistory = value);
+                    },
+                    title: Text(
+                      ModuStrings.text(
+                        dialogContext,
+                        '同时删除本书的阅读历史记录',
+                        'Also delete this book\'s reading history',
+                      ),
+                    ),
+                    subtitle: Text(
+                      ModuStrings.text(
+                        dialogContext,
+                        '仅清除本书的历史明细；累计阅读时长、日历、打卡等汇总统计保留。',
+                        'Clears only the history details; total reading time, calendar and streak statistics are kept.',
+                      ),
+                    ),
+                  ),
                 if (hasLinked)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
@@ -300,7 +331,8 @@ Future<bool> confirmAndDeleteBooksFromBookshelf(
                   return;
                 }
                 if (dialogContext.mounted) {
-                  Navigator.of(dialogContext).pop(mode);
+                  Navigator.of(dialogContext).pop(
+                      (mode: mode, deleteHistory: deleteHistory));
                 }
               },
               child: Text(
@@ -324,7 +356,8 @@ Future<bool> confirmAndDeleteBooksFromBookshelf(
   );
   if (confirmed == null) return false;
 
-  await deleteBooksFromBookshelf(ref, list, mode: confirmed);
+  await deleteBooksFromBookshelf(ref, list,
+      mode: confirmed.mode, deleteHistory: confirmed.deleteHistory);
   return true;
 }
 
@@ -335,11 +368,13 @@ Future<void> deleteBooksFromBookshelf(
   WidgetRef ref,
   Iterable<Book> books, {
   DeleteBookMode mode = DeleteBookMode.referenceOnly,
+  bool deleteHistory = false,
 }) async {
   final list = books.toList(growable: false);
   var failedDeletes = 0;
   var deletedSourceFiles = 0;
   var missingSourceFiles = 0;
+  var clearedHistories = 0;
   for (final book in list) {
     await bookKnowledgeIndexQueue.cancelAndRemove(book.id);
     await bookDao.setDeleted(book.id, true);
@@ -358,6 +393,10 @@ Future<void> deleteBooksFromBookshelf(
         missingSourceFiles++;
       }
     }
+    if (mode == DeleteBookMode.deleteSource && deleteHistory) {
+      await readingTimeDao.hideReadingHistoryForBook(book.id);
+      clearedHistories++;
+    }
     await LinkedBooks.forget(book.filePath);
     // Keep the cover thumbnail on purpose: deleted books stay visible in the
     // reading history (soft delete + includeDeleted query), and the history
@@ -374,6 +413,7 @@ Future<void> deleteBooksFromBookshelf(
     if (deletedSourceFiles > 0) '已删除 $deletedSourceFiles 个原文件',
     if (missingSourceFiles > 0) '$missingSourceFiles 个原文件已不存在',
     if (failedDeletes > 0) '$failedDeletes 个文件删除失败（请检查「所有文件访问权限」）',
+    if (clearedHistories > 0) '已清除 $clearedHistories 本书的阅读历史记录（累计统计保留）',
   ];
   AnxToast.show(details.isEmpty ? base : '$base；${details.join('，')}');
 }

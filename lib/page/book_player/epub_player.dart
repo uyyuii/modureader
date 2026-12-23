@@ -494,8 +494,16 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
         store.read(cssBookKey)['enabled'] == true;
   }
 
+  bool get pdfPageTurnBookScoped =>
+      PdfReadingStateStore(Prefs().prefs).readPageTurn(cssBookKey) != null;
+
   PdfReadingView get pdfReadingView {
-    final view = PdfReadingStateStore(Prefs().prefs).readView(cssBookKey);
+    final store = PdfReadingStateStore(Prefs().prefs);
+    var view = store.readView(cssBookKey);
+    final pageTurn = store.readPageTurn(cssBookKey);
+    view = view.copyWith(
+        direction: pageTurn?.direction ?? Prefs().pdfPageDirection,
+        mode: pageTurn?.mode ?? Prefs().pdfPageMode);
     return view.copyWith(
         display: view.display
             .change('grayscale', false)
@@ -615,6 +623,40 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
       await readingPageKey.currentState?.setDocumentRotation(previous.rotation);
       rethrow;
     }
+  }
+
+  /// Applies a page-turn combination. Global scope updates the shared
+  /// defaults (left-to-right single page by default); book scope stores an
+  /// override for this book only.
+  Future<void> setPdfPageTurn(PdfReadingView view,
+      {required bool bookSpecific}) async {
+    final store = PdfReadingStateStore(Prefs().prefs);
+    if (bookSpecific) {
+      await store.savePageTurn(cssBookKey,
+          direction: view.direction, mode: view.mode);
+      await setPdfReadingView(view);
+    } else {
+      Prefs().pdfPageDirection = view.direction;
+      Prefs().pdfPageMode = view.mode;
+      await store.clearPageTurn(cssBookKey);
+      await setPdfReadingView(view);
+    }
+  }
+
+  /// Toggles whether this book follows the global page-turn defaults or keeps
+  /// its own override.
+  Future<PdfReadingView> setPdfPageTurnScope(bool bookSpecific) async {
+    final store = PdfReadingStateStore(Prefs().prefs);
+    if (bookSpecific) {
+      final view = pdfReadingView;
+      await store.savePageTurn(cssBookKey,
+          direction: view.direction, mode: view.mode);
+      return view;
+    }
+    await store.clearPageTurn(cssBookKey);
+    final view = pdfReadingView;
+    await setPdfReadingView(view);
+    return view;
   }
 
   Future<void> zoomPdfReadingView(double zoom, bool reset) async {

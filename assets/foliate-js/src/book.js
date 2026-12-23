@@ -1103,11 +1103,16 @@ class Reader {
       onExternalLink(e.detail)
     })
 
-    view.addEventListener('link', e =>
-      this.#footnoteHandler.handle(this.view.book, e)?.catch(err => {
+    view.addEventListener('link', e => {
+      const handled = this.#footnoteHandler.handle(this.view.book, e)
+      if (!handled) return
+      handled.then(done => {
+        if (done === false) this.view.goTo(e.detail.href)
+      }).catch(err => {
         console.warn(err)
         this.view.goTo(e.detail.href)
-      }))
+      })
+    })
 
     view.addEventListener('image-footnote', e =>
       this.#footnoteHandler.handleImage(e)?.catch(err => console.warn(err)))

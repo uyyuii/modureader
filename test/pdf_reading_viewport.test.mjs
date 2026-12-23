@@ -55,7 +55,7 @@ test('invalid view parameters rejected and snapshots are isolated', () => {
     for(const view of [{zoom:0},{zoom:16},{zoom:NaN},{rotation:45},{fit:'invalid'}])
         assert.throws(()=>G.pdfViewport({...base,view}));
     assert.throws(()=>G.pdfViewport({...base,width:0}));
-    assert.deepEqual(G.normalizePdfView({rotation:-90}),{zoom:1,fit:'screen',rotation:270,mode:'single'});
+    assert.deepEqual(G.normalizePdfView({rotation:-90}),{zoom:1,fit:'screen',rotation:270,mode:'single',direction:'horizontal'});
     assert.throws(()=>G.normalizePdfView({mode:'invalid'}));
 });
 test('selection toolbar uses all four transformed corners after a quarter turn', async () => {

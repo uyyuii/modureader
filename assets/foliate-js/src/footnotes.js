@@ -122,6 +122,27 @@ export class FootnoteHandler extends EventTarget {
             index: 0, anchor: doc => doc.querySelector('[role="doc-footnote"]'),
         }, null, sourceFontSize, img)
     }
+    async #isFootnoteTarget(book, target) {
+        if (!target || typeof target.anchor !== 'function') return false
+        const section = book?.sections?.[target.index]
+        if (!section?.createDocument) return false
+        let doc, el
+        try {
+            doc = await section.createDocument()
+            el = target.anchor(doc)
+        } catch (_) {
+            return false
+        }
+        if (!el || el === doc?.body || el === doc?.documentElement) return false
+        for (let node = el; node && node !== doc.body; node = node.parentElement) {
+            if (getReferencedType(node)) return true
+            if (node.localName?.toLowerCase() === 'aside') return true
+            const marker = `${node.id ?? ''} ${typeof node.className === 'string' ? node.className : ''}`
+            if (/\b(footnotes?|endnotes?|duokan-footnote(?:-item|-content)?|noteref)\b/i.test(marker))
+                return true
+        }
+        return /(?:^|[_\-])(?:fn|note|endnote|footnote|noteref)\d*$/i.test(el.id ?? '')
+    }
     handle(book, e) {
         const { a, href } = e.detail
         const { yes, maybe } = isFootnoteReference(a)
@@ -139,5 +160,16 @@ export class FootnoteHandler extends EventTarget {
                 return this.#showFragment(book, target, href, sourceFontSize, a)
             })
         }
+        // Plain EPUB links (for example <a href="#note1">[1]</a>) have no
+        // noteref markup in many non-refined books. Inspect the target chapter
+        // and open a popup whenever the anchor really points at a note.
+        if (!this.detectFootnotes || !href || !href.includes('#')) return
+        e.preventDefault()
+        return Promise.resolve(book.resolveHref(href)).then(async target => {
+            if (!target || !await this.#isFootnoteTarget(book, target)) return false
+            const sourceSize = sourceBodyFontSize(a)
+            await this.#showFragment(book, target, href, sourceSize, a)
+            return true
+        })
     }
 }

@@ -46,6 +46,47 @@ class PdfReadingStateStore {
 
   PdfReadingView readView(String bookKey) => _view(read(bookKey));
 
+  /// Per-book page-turn override. Missing/null means the book follows the
+  /// global direction/mode preferences.
+  ({String direction, String mode})? readPageTurn(String bookKey) {
+    final state = read(bookKey);
+    final value = state['pageTurn'];
+    if (value is! Map) {
+      // Views saved before page-turn scopes existed only stored `mode` inside
+      // `view`. Preserve an explicit continuous-scroll choice for that book
+      // instead of letting the new global single-page default overwrite it.
+      final legacy = state['view'];
+      if (!state.containsKey('pageTurn') &&
+          legacy is Map &&
+          legacy['mode'] == 'scroll') {
+        return (direction: 'horizontal', mode: 'scroll');
+      }
+      return null;
+    }
+    final direction = value['direction'];
+    final mode = value['mode'];
+    if (!const ['vertical', 'horizontal', 'reverse'].contains(direction) ||
+        !const ['single', 'scroll'].contains(mode)) {
+      return null;
+    }
+    return (direction: direction as String, mode: mode as String);
+  }
+
+  Future<void> savePageTurn(String bookKey,
+          {required String direction, required String mode}) =>
+      _update(bookKey, {
+        'pageTurn': {
+          'direction': const ['vertical', 'horizontal', 'reverse']
+                  .contains(direction)
+              ? direction
+              : 'horizontal',
+          'mode': mode == 'scroll' ? 'scroll' : 'single',
+        }
+      });
+
+  Future<void> clearPageTurn(String bookKey) =>
+      _update(bookKey, {'pageTurn': null});
+
   PdfReadingView _view(Map<String, dynamic> entry) {
     try {
       return PdfReadingView.fromJson(entry['view']);

@@ -14,6 +14,7 @@ import 'reader_menu_group.dart';
 import 'package:anx_reader/page/book_player/epub_player.dart';
 import 'package:anx_reader/widgets/reading_page/pdf_region_preview.dart';
 import 'package:anx_reader/widgets/reading_page/pdf_reading_controls.dart';
+import 'package:anx_reader/models/pdf_reading_view.dart';
 import 'package:flutter/material.dart';
 import 'package:anx_reader/widgets/reading_page/document_panel_widgets.dart';
 import 'eink_refresh_controls.dart';
@@ -220,7 +221,14 @@ class _DocumentStyleWidgetState extends State<DocumentStyleWidget> {
               isPdf: widget.player.isPdfDocument,
               cropControls: cropControls,
               watermarkAvailable: _watermarkAvailable,
+              initialBookScoped: widget.player.pdfPageTurnBookScoped,
               save: widget.player.setPdfReadingView,
+              savePageTurn: (PdfReadingView view,
+                      {required bool bookSpecific}) =>
+                  widget.player.setPdfPageTurn(view,
+                      bookSpecific: bookSpecific),
+              changePageTurnScope: (bookSpecific) =>
+                  widget.player.setPdfPageTurnScope(bookSpecific),
               preview: (request) async {
                 final player = widget.player;
                 await player.pauseDocumentOcrCache();

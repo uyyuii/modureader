@@ -25,7 +25,7 @@ class ReadingTimeDao extends BaseDao {
              MAX(CASE WHEN length(date) > 10
                       THEN datetime(date, '+' || reading_time || ' seconds')
                  END) AS last_finish
-      FROM tb_reading_time WHERE book_id = ?
+      FROM tb_reading_time WHERE book_id = ? AND COALESCE(history_deleted, 0) = 0
       GROUP BY DATE(date)
     )
     ORDER BY day DESC
@@ -64,6 +64,7 @@ class ReadingTimeDao extends BaseDao {
       'date': date,
       'reading_time': readingTime.readingTime,
       'round': readingTime.round,
+      'history_deleted': 0,
     });
 
     // 同步把本次时长累加到该书进行中的轮次（多刷统计）
@@ -248,6 +249,7 @@ class ReadingTimeDao extends BaseDao {
       where.add('book_id = ?');
       whereArgs.add(bookId);
     }
+    where.add('COALESCE(history_deleted, 0) = 0');
 
     String? toDateTimeString(DateTime? date) => date?.toIso8601String();
 
@@ -397,7 +399,7 @@ class ReadingTimeDao extends BaseDao {
       '''
       SELECT DATE(date) AS day, book_id, SUM(reading_time) AS total_time
       FROM $table
-      WHERE reading_time > 0
+      WHERE reading_time > 0 AND COALESCE(history_deleted, 0) = 0
       GROUP BY day, book_id
       ORDER BY day ASC, total_time DESC
       ''',
@@ -442,11 +444,26 @@ class ReadingTimeDao extends BaseDao {
       '''
       SELECT book_id, date, reading_time 
       FROM $table 
+      WHERE COALESCE(history_deleted, 0) = 0
       ORDER BY datetime(date) DESC, id DESC 
       LIMIT 1
       ''',
       mapper: (row) => row,
     );
+  }
+
+  /// Hides a book's detailed reading history while keeping its duration in
+  /// every aggregate statistic (total time, calendar, streak, rankings).
+  Future<void> hideReadingHistoryForBook(int bookId) async {
+    final changed = await update(
+      table,
+      {'history_deleted': 1},
+      where: 'book_id = ? AND COALESCE(history_deleted, 0) = 0',
+      whereArgs: [bookId],
+    );
+    if (changed == 0) return;
+    bumpReadingDataRevision();
+    Sync().syncData(SyncDirection.both, null, trigger: SyncTrigger.auto);
   }
 
   Future<void> deleteReadingTimeInScopes(
@@ -475,7 +492,7 @@ class ReadingTimeDao extends BaseDao {
       '''
       SELECT book_id, SUM(reading_time) AS total_time 
       FROM $table 
-      ${where != null ? 'WHERE $where' : ''} 
+      WHERE COALESCE(history_deleted, 0) = 0 ${where != null ? 'AND ($where)' : ''}
       GROUP BY book_id 
       ORDER BY total_time DESC
       ''',
@@ -520,7 +537,7 @@ class ReadingTimeDao extends BaseDao {
       '''
       SELECT DATE(date) as day, SUM(reading_time) as total_time
       FROM $table
-      WHERE book_id = ? AND DATE(date) >= DATE(?)
+      WHERE book_id = ? AND COALESCE(history_deleted, 0) = 0 AND DATE(date) >= DATE(?)
       GROUP BY day
       ORDER BY day ASC
       ''',

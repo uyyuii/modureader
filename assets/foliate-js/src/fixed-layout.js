@@ -127,7 +127,7 @@ export class FixedLayout extends HTMLElement {
         this.#pdfScroll?.flushPosition()
         if (this.#pdfViewportDirty && this.pdfRegionLocation) this.#reportLocation('viewport')
         const previous = this.#pdfView, location = this.pdfRegionLocation
-        const changeMode = next.mode !== previous.mode
+        const changeMode = next.mode !== previous.mode || next.direction !== previous.direction
         const changeImage = JSON.stringify(next.enhancement ?? {}) !== JSON.stringify(previous.enhancement ?? {}) ||
             next.display?.hideWatermarks !== previous.display?.hideWatermarks
         if (next.fit !== this.#pdfView.fit) this.#pdfCenter = null
@@ -870,15 +870,21 @@ export class FixedLayout extends HTMLElement {
         const { index, side } = this.getSpreadOf(section)
         await this.goToSpread(index, side, 'navigation')
     }
+    #pdfScrollStep(sign) {
+        const rect = this.getBoundingClientRect()
+        return this.#pdfView.direction === 'vertical' ? [0, sign * rect.height * .8]
+            : this.#pdfView.direction === 'reverse' ? [-sign * rect.width * .8, 0]
+            : [sign * rect.width * .8, 0]
+    }
     async next() {
-        if (this.#pdfEnabled && this.#pdfScroll) return this.panPdfView(0, this.getBoundingClientRect().height * .8)
+        if (this.#pdfEnabled && this.#pdfScroll) return this.panPdfView(...this.#pdfScrollStep(1))
         if (this.#pdfEnabled) return this.#movePdfPanel(1)
         const s = this.rtl ? this.#goLeft() : this.#goRight()
         if (s) this.#reportLocation('page')
         else return this.goToSpread(this.#index + 1, this.rtl ? 'right' : 'left', 'page')
     }
     async prev() {
-        if (this.#pdfEnabled && this.#pdfScroll) return this.panPdfView(0, -this.getBoundingClientRect().height * .8)
+        if (this.#pdfEnabled && this.#pdfScroll) return this.panPdfView(...this.#pdfScrollStep(-1))
         if (this.#pdfEnabled) return this.#movePdfPanel(-1)
         const s = this.rtl ? this.#goRight() : this.#goLeft()
         if (s) this.#reportLocation('page')

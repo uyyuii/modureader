@@ -153,6 +153,8 @@ Future<Database> fixture(
       'ALTER TABLE tb_books ADD COLUMN current_round INTEGER NOT NULL DEFAULT 1');
   await db.execute(
       'ALTER TABLE tb_reading_time ADD COLUMN round INTEGER NOT NULL DEFAULT 1');
+  await db.execute(
+      'ALTER TABLE tb_reading_time ADD COLUMN history_deleted INTEGER NOT NULL DEFAULT 0');
   await db.execute(createReadingRoundSQL);
   await db.execute('ALTER TABLE tb_notes ADD COLUMN reader_note TEXT');
   await db.execute('ALTER TABLE tb_notes ADD COLUMN excerpt_snapshot TEXT');

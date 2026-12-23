@@ -19,14 +19,15 @@ class RowSyncArchive {
   static const format = 1;
 
   /// Transport schema version. v9 adds `time.round`, `round` and `review`
-  /// kinds; v10 adds `note.excerpt_snapshot` for scanned-page excerpts.
+  /// kinds; v10 adds `note.excerpt_snapshot` for scanned-page excerpts;
+  /// v11 adds `time.history_deleted` for removed reading history.
   ///
   /// The remote file name intentionally stays `database8.db`: old clients must
   /// READ the new archive and stop with "不支持的同步数据库版本" instead of
   /// silently creating a second, diverging archive under a new name.
-  static const databaseVersion = 10;
+  static const databaseVersion = 11;
   static const legacyVersion = 8;
-  static const legacyVersions = {8, 9};
+  static const legacyVersions = {8, 9, 10};
 
   static Future<void> write(String path, List<RowSyncRecord> records,
           {Directory? databaseDirectory}) =>
@@ -72,8 +73,8 @@ class RowSyncArchive {
           narration TEXT,
           PRIMARY KEY(kind,sync_id))''');
         for (final raw in records) {
-          final record =
-              normalizeNoteFields(normalizeSyncReadingPosition(raw));
+          final record = normalizeNoteFields(
+              normalizeRoundFields(normalizeSyncReadingPosition(raw)));
           RowSyncStore.validate(record);
           await txn.insert(syncRecordsTable, record.toMap());
         }

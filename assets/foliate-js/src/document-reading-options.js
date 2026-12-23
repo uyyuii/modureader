@@ -37,10 +37,11 @@ export function attachDocumentGestures(doc, getView, turn, menu) {
         const view=getView(),o=normalizeDocumentDisplay(view.display),{dx=0,dy=0}=start
         start=null;claimed=false
         if (e.touches.length || doc.getSelection()?.type==='Range') return
+        const swipe = ['vertical','horizontal','reverse'].includes(view.direction) ? view.direction : o.swipe
         if (o.swipeMenu && view.zoom===1 && dy < -60 && Math.abs(dy)>Math.abs(dx)) menu()
-        else if (o.swipe==='vertical' && Math.abs(dy)>60 && Math.abs(dy)>Math.abs(dx)) turn(dy<0?1:-1)
-        else if (['horizontal','reverse'].includes(o.swipe) && Math.abs(dx)>60 && Math.abs(dx)>Math.abs(dy))
-            turn((dx<0?1:-1)*(o.swipe==='reverse'?-1:1))
+        else if (swipe==='vertical' && Math.abs(dy)>60 && Math.abs(dy)>Math.abs(dx)) turn(dy<0?1:-1)
+        else if (['horizontal','reverse'].includes(swipe) && Math.abs(dx)>60 && Math.abs(dx)>Math.abs(dy))
+            turn((dx<0?1:-1)*(swipe==='reverse'?-1:1))
     }, {capture:true,passive:false})
     doc.addEventListener('touchcancel',()=>{start=null;claimed=false})
     doc.addEventListener('click',e=>{if(Date.now()<suppress)consume(e)},true)

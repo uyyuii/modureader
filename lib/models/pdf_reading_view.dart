@@ -8,6 +8,7 @@ class PdfReadingView {
       this.fit = 'screen',
       this.rotation = 0,
       this.mode = 'single',
+      this.direction = 'horizontal',
       this.theme = const PdfPageTheme(),
       this.display = const DocumentDisplayOptions(),
       this.enhancement = const DocumentEnhancement()});
@@ -18,6 +19,9 @@ class PdfReadingView {
   final String fit;
   final int rotation;
   final String mode;
+  /// Page-turn axis: vertical (up/down), horizontal (left-to-right) or
+  /// reverse (right-to-left, comic/manga style).
+  final String direction;
 
   factory PdfReadingView.fromJson(dynamic json) {
     if (json is! Map) throw const FormatException('Invalid PDF view');
@@ -25,6 +29,7 @@ class PdfReadingView {
     final fit = json['fit'];
     final rotation = json['rotation'];
     final mode = json['mode'] ?? 'single';
+    final direction = json['direction'] ?? 'horizontal';
     if (zoom is! num ||
         !zoom.isFinite ||
         zoom < 1 ||
@@ -32,7 +37,8 @@ class PdfReadingView {
         !['screen', 'width'].contains(fit) ||
         rotation is! int ||
         ![0, 90, 180, 270].contains(rotation) ||
-        !['single', 'scroll'].contains(mode)) {
+        !['single', 'scroll'].contains(mode) ||
+        !['vertical', 'horizontal', 'reverse'].contains(direction)) {
       throw const FormatException('Invalid PDF view');
     }
     return PdfReadingView(
@@ -40,6 +46,7 @@ class PdfReadingView {
         fit: fit,
         rotation: rotation,
         mode: mode,
+        direction: direction,
         theme: PdfPageTheme.fromJson(json['theme']),
         display: DocumentDisplayOptions.fromJson(json['display']),
         enhancement: DocumentEnhancement.fromJson(json['enhancement']));
@@ -50,6 +57,7 @@ class PdfReadingView {
           String? fit,
           int? rotation,
           String? mode,
+          String? direction,
           PdfPageTheme? theme,
           DocumentDisplayOptions? display,
           DocumentEnhancement? enhancement}) =>
@@ -58,6 +66,7 @@ class PdfReadingView {
           fit: fit ?? this.fit,
           rotation: rotation ?? this.rotation,
           mode: mode ?? this.mode,
+          direction: direction ?? this.direction,
           theme: theme ?? this.theme,
           display: display ?? this.display,
           enhancement: enhancement ?? this.enhancement);
@@ -67,6 +76,7 @@ class PdfReadingView {
         'fit': fit,
         'rotation': rotation,
         'mode': mode,
+        'direction': direction,
         'display': display.toJson(),
         'theme': theme.toJson(),
         if (enhancement.enabled || enhancement.paperMode != 'preserve')

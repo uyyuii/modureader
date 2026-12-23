@@ -126,7 +126,7 @@ void main() {
 
       final upgraded = '${temp.path}/v9.db';
       await RowSyncArchive.write(upgraded, records);
-      expect(await RowSyncArchive.versionOf(upgraded), 10);
+      expect(await RowSyncArchive.versionOf(upgraded), 11);
       expect((await RowSyncArchive.read(upgraded)).single.data['round'], 1);
     } finally {
       await temp.delete(recursive: true);
@@ -314,6 +314,7 @@ void main() {
       final payload =
           jsonDecode(time['payload'] as String) as Map<String, dynamic>;
       expect(payload['round'], 1);
+      expect(payload['history_deleted'], 0);
       final trigger = await db.rawQuery(
           "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='modu_time_update'");
       expect(trigger.single['sql'], contains('NEW.round'));
@@ -389,14 +390,14 @@ void main() {
 
       final upgraded = '${temp.path}/upgraded.db';
       await File(upgraded).writeAsBytes(client.files['modu/database8.db']!);
-      expect(await RowSyncArchive.versionOf(upgraded), 10);
+      expect(await RowSyncArchive.versionOf(upgraded), 11);
       final migrated = await RowSyncArchive.read(upgraded);
       expect(migrated.map((record) => record.kind), contains('round'));
       final time = migrated.singleWhere((record) => record.kind == 'time');
       expect(time.data['round'], 1);
       final backups = await durable
           .list()
-          .where((entry) => entry.path.contains('sync-v8-backup-'))
+          .where((entry) => entry.path.contains('sync-v11-backup-'))
           .toList();
       expect(backups, isNotEmpty);
     } finally {

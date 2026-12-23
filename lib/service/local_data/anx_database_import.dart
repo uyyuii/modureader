@@ -414,6 +414,7 @@ class AnxDatabaseImport {
         // The sync protocol v9 requires a round on every time record.
         // Imported AnxReader history predates rounds, so it is round 1.
         'round': 1,
+        'history_deleted': 0,
       };
     }
     for (final entry in times.entries) {

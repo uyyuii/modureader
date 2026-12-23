@@ -2,13 +2,15 @@ import { FULL_PAGE, validateRegion, normalizeRotation, rotatePoint, rotateRegion
 import { normalizeEnhancement } from './document-image-processing.js'
 import { normalizeDocumentDisplay } from './document-reading-options.js'
 
+export const PDF_PAGING_DIRECTIONS = ['vertical', 'horizontal', 'reverse']
 export const normalizePdfView = (value = {}) => {
     const zoom = value.zoom ?? 1, fit = value.fit ?? 'screen', mode = value.mode ?? 'single'
+    const direction = value.direction ?? 'horizontal'
     if (!Number.isFinite(zoom) || zoom < 1 || zoom > 15 || !['screen', 'width'].includes(fit) ||
-        !['single', 'scroll'].includes(mode))
+        !['single', 'scroll'].includes(mode) || !PDF_PAGING_DIRECTIONS.includes(direction))
         throw new RangeError('Invalid PDF view')
     // Older saved views allowed 15x; retain their fit/position while capping zoom.
-    return { zoom: Math.min(8, zoom), fit, rotation: normalizeRotation(value.rotation ?? 0), mode,
+    return { zoom: Math.min(8, zoom), fit, rotation: normalizeRotation(value.rotation ?? 0), mode, direction,
         ...(value.theme ? {theme: value.theme} : {}),
         ...(value.enhancement ? {enhancement:normalizeEnhancement(value.enhancement)} : {}),
         ...(value.display ? {display:normalizeDocumentDisplay(value.display)} : {}) }

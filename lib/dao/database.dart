@@ -18,7 +18,8 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 // v10: 多刷阅读统计（tb_reading_rounds + tb_books.current_round + tb_reading_time.round）
 // v11: 书籍备注/书评（tb_books.review）
 // v12: PDF/扫描版摘录原图快照（tb_notes.excerpt_snapshot）
-const int currentDbVersion = 12;
+// v13: 删除书籍时可选隐藏阅读历史（tb_reading_time.history_deleted），汇总统计保留
+const int currentDbVersion = 13;
 
 const createBookSQL = '''
 CREATE TABLE tb_books (
@@ -86,7 +87,8 @@ CREATE TABLE tb_reading_time (
   id INTEGER PRIMARY KEY,
   book_id INTEGER,
   date TEXT,
-  reading_time INTEGER
+  reading_time INTEGER,
+  history_deleted INTEGER NOT NULL DEFAULT 0
 )
 ''';
 
@@ -537,6 +539,15 @@ class DBHelper {
       if (!columns.any((row) => row['name'] == 'excerpt_snapshot')) {
         await db.execute(
             "ALTER TABLE tb_notes ADD COLUMN excerpt_snapshot TEXT");
+      }
+    }
+
+    // v13：隐藏某本书的阅读历史明细但保留累计时长统计（history_deleted）
+    if (oldVersion < 13) {
+      final columns = await db.rawQuery('PRAGMA table_info(tb_reading_time)');
+      if (!columns.any((row) => row['name'] == 'history_deleted')) {
+        await db.execute(
+            "ALTER TABLE tb_reading_time ADD COLUMN history_deleted INTEGER NOT NULL DEFAULT 0");
       }
     }
 

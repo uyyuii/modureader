@@ -3001,6 +3001,31 @@ class Prefs extends ChangeNotifier {
   }
 
   // Custom build: notes tab layout (list rows / cover grid with custom rows/cols)
+  /// Global PDF/image page-turn defaults. Per-book overrides are stored in
+  /// PdfReadingStateStore; both default to left-to-right single pages.
+  String get pdfPageDirection {
+    final value = prefs.getString('pdfPageDirection');
+    return const ['vertical', 'horizontal', 'reverse'].contains(value)
+        ? value!
+        : 'horizontal';
+  }
+
+  set pdfPageDirection(String value) {
+    prefs.setString(
+        'pdfPageDirection',
+        const ['vertical', 'horizontal', 'reverse'].contains(value)
+            ? value
+            : 'horizontal');
+  }
+
+  String get pdfPageMode {
+    return prefs.getString('pdfPageMode') == 'scroll' ? 'scroll' : 'single';
+  }
+
+  set pdfPageMode(String value) {
+    prefs.setString('pdfPageMode', value == 'scroll' ? 'scroll' : 'single');
+  }
+
   String get notesLayoutMode {
     return prefs.getString('notesLayoutMode') == 'grid' ? 'grid' : 'list';
   }

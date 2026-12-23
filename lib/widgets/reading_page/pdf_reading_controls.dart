@@ -20,7 +20,15 @@ class PdfReadingControls extends StatefulWidget {
       this.watermarkAvailable = false,
       this.cropControls,
       this.preview,
-      this.cancelPreview});
+      this.cancelPreview,
+      this.initialBookScoped = false,
+      this.savePageTurn,
+      this.changePageTurnScope});
+  final bool initialBookScoped;
+  final Future<void> Function(PdfReadingView view,
+      {required bool bookSpecific})? savePageTurn;
+  final Future<PdfReadingView?> Function(bool bookSpecific)?
+      changePageTurnScope;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>)? preview;
   final VoidCallback? cancelPreview;
   final bool watermarkAvailable;
@@ -35,6 +43,7 @@ class PdfReadingControls extends StatefulWidget {
 
 class _PdfReadingControlsState extends State<PdfReadingControls> {
   late PdfReadingView _view = widget.initial;
+  late bool _bookScoped = widget.initialBookScoped;
   bool _busy = false;
   String? _error;
 
@@ -43,6 +52,54 @@ class _PdfReadingControlsState extends State<PdfReadingControls> {
     super.didUpdateWidget(oldWidget);
     if (!_busy) {
       _view = widget.initial;
+      _bookScoped = widget.initialBookScoped;
+    }
+  }
+
+  Future<void> _applyPageTurn(PdfReadingView next) async {
+    if (widget.savePageTurn == null) return _apply(next);
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.savePageTurn!(next, bookSpecific: _bookScoped);
+      if (mounted) setState(() => _view = next);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = ModuStrings.text(
+            context, '调整失败，请重试', 'Could not apply. Please retry.'));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _changePageTurnScope(bool bookSpecific) async {
+    if (_busy) return;
+    if (widget.changePageTurnScope == null) {
+      setState(() => _bookScoped = bookSpecific);
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final resolved = await widget.changePageTurnScope!(bookSpecific);
+      if (mounted) {
+        setState(() {
+          _bookScoped = bookSpecific;
+          if (resolved != null) _view = resolved;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = ModuStrings.text(
+            context, '调整失败，请重试', 'Could not apply. Please retry.'));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -193,6 +250,7 @@ class _PdfReadingControlsState extends State<PdfReadingControls> {
                     ? null
                     : () => _apply(PdfReadingView(
                         mode: _view.mode,
+                        direction: _view.direction,
                         theme: _view.theme,
                         enhancement: _view.enhancement,
                         display: _view.display)),
@@ -210,12 +268,35 @@ class _PdfReadingControlsState extends State<PdfReadingControls> {
               leading: const Icon(Icons.swipe),
               title: Text(text('翻页与相关选项', 'Page turning and options')),
               children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(text('本书单独设置翻页方式', 'Custom page turning for this book')),
+              subtitle: Text(_bookScoped
+                  ? text('仅对本书生效', 'Applies to this book only')
+                  : text(
+                      '全局生效（所有未单独设置的书共用）',
+                      'Follows the global default shared by other books')),
+              value: _bookScoped,
+              onChanged: _busy
+                  ? null
+                  : (value) => _changePageTurnScope(value),
+            ),
             DocumentControlRow(
-              label: text('翻页方式', 'Page turning'),
+              label: text('翻页方向', 'Page direction'),
+              child: choices({
+                'vertical': text('上下', 'Up / down'),
+                'horizontal': text('左右', 'Left to right'),
+                'reverse': text('右左', 'Right to left'),
+              }, _view.direction, (v) =>
+                  _applyPageTurn(_view.copyWith(direction: v))),
+            ),
+            DocumentControlRow(
+              label: text('翻页模式', 'Page mode'),
               child: choices({
                 'single': text('单页', 'Single page'),
-                'scroll': text('连续卷轴', 'Continuous scroll')
-              }, _view.mode, (v) => _apply(_view.copyWith(mode: v))),
+                'scroll': text('连续', 'Continuous scroll')
+              }, _view.mode, (v) =>
+                  _applyPageTurn(_view.copyWith(mode: v))),
             ),
             for (final entry in {
               'border': text('页面边界线', 'Page border'),

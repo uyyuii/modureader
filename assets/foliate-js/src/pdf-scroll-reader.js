@@ -23,12 +23,15 @@ export class PdfScrollReader {
     baseController = new AbortController()
     direction = 1
     lastTop = 0
+    lastLeft = 0
     constructor({ book, layout, view, createFrame, bounds, onLoad, onRelocate, onState, canAnimate = () => true, canPrepare = () => true,
         setZoom = () => {}, boxMode = () => false, pageViews = {} }) {
         Object.assign(this, { book, layout, view, createFrame, bounds, onLoad, onRelocate, onState, canAnimate, canPrepare, setZoom, boxMode, pageViews })
+        this.scrollDirection = ['horizontal', 'reverse'].includes(view.direction) ? view.direction : 'vertical'
         Object.assign(this.element.style, { width: '100%', height: '100%', overflow: 'auto',
             position: 'relative', boxSizing: 'border-box', overflowAnchor: 'none',
-            overscrollBehavior: 'contain', touchAction: 'pan-x pan-y', scrollbarWidth: 'none' })
+            overscrollBehavior: 'contain', touchAction: 'pan-x pan-y', scrollbarWidth: 'none',
+            ...(this.isHorizontal ? { display: 'flex', flexDirection: 'row', alignItems: 'flex-start' } : {}) })
         this.element.setAttribute('data-pdf-scroll', '')
         this.element.addEventListener('scroll', () => {
             if (this.programmaticTop === this.element.scrollTop &&
@@ -38,7 +41,29 @@ export class PdfScrollReader {
         this.element.addEventListener('wheel', event => this.wheel(event), { passive: false })
         this.element.addEventListener('touchstart', () => this.stopMomentum(), { passive: true })
     }
+    get isHorizontal() { return this.scrollDirection !== 'vertical' }
+    get isReverse() { return this.scrollDirection === 'reverse' }
+    axisStart(e) {
+        if (!this.isHorizontal) return e.element.offsetTop
+        return this.isReverse ? -(e.element.offsetLeft + e.plan.width) : e.element.offsetLeft
+    }
+    axisSize(e) { return this.isHorizontal ? e.plan.width : e.plan.height }
+    axisScroll() {
+        if (!this.isHorizontal) return this.element.scrollTop
+        return this.isReverse ? -(this.element.scrollLeft + this.viewport.width) : this.element.scrollLeft
+    }
     get current() {
+        if (this.isHorizontal) {
+            const middle = this.axisScroll() + this.viewport.width / 2
+            let best = null, distance = Infinity
+            for (const e of this.entries) {
+                const start = this.axisStart(e), end = start + this.axisSize(e)
+                if (middle >= start && middle < end) return e
+                const d = Math.min(Math.abs(middle - start), Math.abs(middle - end))
+                if (d < distance) { best = e; distance = d }
+            }
+            return best ?? this.entries.at(-1)
+        }
         const middle = this.element.scrollTop + this.viewport.height / 2
         return this.entries.find(e => e.element.offsetTop + e.plan.height > middle) ?? this.entries.at(-1)
     }
@@ -195,11 +220,14 @@ export class PdfScrollReader {
             Number.isFinite(saved.zoom) && saved.zoom >= 1 && saved.zoom <= 15 ? Math.min(8, saved.zoom) : Math.min(8, this.view.zoom)
         e.plan = scrollPagePlan({ pageWidth: e.width, pageHeight: e.height,
             width: Math.max(1, (this.element.clientWidth || bounds.width) - 12), height: Math.max(1, bounds.height), crop: e.crop, view: {...this.view,zoom:e.zoom} })
+        const gap = this.view.display?.separators === false ? 0 : GAP
         Object.assign(e.element.style, { position: 'relative', visibility: '',
-            width: `${e.plan.width}px`, height: `${e.plan.height}px`, margin: `0 auto ${this.view.display?.separators === false ? 0 : GAP}px`,
+            width: `${e.plan.width}px`, height: `${e.plan.height}px`,
+            margin: this.isHorizontal ? `0 ${gap}px 0 0` : `0 auto ${gap}px`,
             outline: this.view.display?.border ? '1px solid #888' : '',
             filter: this.view.display?.grayscale ? 'grayscale(1)' : '',
-            overflow: 'hidden', overflowAnchor: 'none', flexShrink: '0' })
+            overflow: 'hidden', overflowAnchor: 'none', flexShrink: '0',
+            ...(this.isHorizontal ? { flex: '0 0 auto', order: this.isReverse ? String(-e.index) : '' } : {}) })
         Object.assign(e.iframe.style, { width: `${e.width}px`, height: `${e.height}px`, display: 'block',
             transform: `matrix(${e.plan.matrix.join(',')})`, transformOrigin: 'top left' })
         const doc = e.iframe.contentDocument
@@ -211,7 +239,10 @@ export class PdfScrollReader {
         }
         // End padding lets the last (or very short) panel reach the top without
         // materializing the rest of a long book just to fill the screen.
-        this.element.style.paddingBottom = `${bounds.height}px`
+        if (this.isHorizontal) {
+            this.element.style.paddingBottom = ''
+            this.element.style.paddingRight = `${bounds.width}px`
+        } else this.element.style.paddingBottom = `${bounds.height}px`
         if (!e.inputAttached) { this.attachInput(doc); e.inputAttached = true }
     }
     restore(e, center) {
@@ -221,7 +252,10 @@ export class PdfScrollReader {
             x = a * center.x * e.width + c * center.y * e.height + tx - this.viewport.width / 2
             y = b * center.x * e.width + d * center.y * e.height + ty - this.viewport.height / 2
         }
-        this.programmaticScroll(Math.max(0, x), Math.max(0, e.element.offsetTop + y))
+        if (this.isHorizontal)
+            this.programmaticScroll(Math.max(0, e.element.offsetLeft + x), Math.max(0, y))
+        else
+            this.programmaticScroll(Math.max(0, x), Math.max(0, e.element.offsetTop + y))
     }
     programmaticScroll(left, top) {
         this.element.scrollLeft = left
@@ -229,13 +263,21 @@ export class PdfScrollReader {
         this.programmaticLeft = this.element.scrollLeft
         this.programmaticTop = this.element.scrollTop
         this.lastTop = this.element.scrollTop
+        this.lastLeft = this.element.scrollLeft
     }
     panWithinPage(dx, dy) {
         const e = this.current
         if (!e) return
         this.stopMomentum()
-        this.programmaticScroll(Math.max(0, Math.min(Math.max(0, e.plan.width - this.viewport.width), this.element.scrollLeft + dx)),
-            Math.max(e.element.offsetTop, Math.min(e.element.offsetTop + Math.max(0, e.plan.height - this.viewport.height), this.element.scrollTop + dy)))
+        if (this.isHorizontal) {
+            const minLeft = e.element.offsetLeft
+            const maxLeft = minLeft + Math.max(0, e.plan.width - this.viewport.width)
+            this.programmaticScroll(
+                Math.max(minLeft, Math.min(maxLeft, this.element.scrollLeft + dx)),
+                Math.max(0, Math.min(Math.max(0, e.plan.height - this.viewport.height), this.element.scrollTop + dy)))
+        } else
+            this.programmaticScroll(Math.max(0, Math.min(Math.max(0, e.plan.width - this.viewport.width), this.element.scrollLeft + dx)),
+                Math.max(e.element.offsetTop, Math.min(e.element.offsetTop + Math.max(0, e.plan.height - this.viewport.height), this.element.scrollTop + dy)))
         this.changed(true)
     }
     resize(view = this.view) {
@@ -388,14 +430,22 @@ export class PdfScrollReader {
             const e = direction > 0 ? this.entries[0] : this.entries.at(-1)
             if (!e) return false
             if (e === this.current) return false
-            const top = this.element.scrollTop, bottom = top + this.bounds().height
-            if (e.element.offsetTop < bottom && e.element.offsetTop + e.plan.height > top) return false
+            const vertical = !this.isHorizontal
+            const pos = vertical ? this.element.scrollTop : this.element.scrollLeft
+            const size = vertical ? this.bounds().height : this.viewport.width
+            const start = vertical ? e.element.offsetTop : e.element.offsetLeft
+            const extent = vertical ? e.plan.height : e.plan.width
+            if (start < pos + size && start + extent > pos) return false
             if (e.iframe.contentDocument.getSelection()?.type === 'Range') return false
-            const oldTop = this.current?.element.getBoundingClientRect().top, current = this.current
+            const current = this.current
+            const oldRect = current?.element.getBoundingClientRect()
             this.entries.splice(this.entries.indexOf(e), 1)
             this.dispose(e)
-            if (current && oldTop != null) this.programmaticScroll(this.element.scrollLeft,
-                this.element.scrollTop + current.element.getBoundingClientRect().top - oldTop)
+            if (current && oldRect) {
+                const rect = current.element.getBoundingClientRect()
+                this.programmaticScroll(this.element.scrollLeft + rect.left - oldRect.left,
+                    this.element.scrollTop + rect.top - oldRect.top)
+            }
         }
         return true
     }
@@ -407,11 +457,14 @@ export class PdfScrollReader {
         try {
             e = await this.load(target, direction < 0 ? this.entries[0].element : null, true)
             if (!this.active || this.destroyed) return false
-            const current = this.current, oldTop = current?.element.getBoundingClientRect().top
+            const current = this.current, oldRect = current?.element.getBoundingClientRect()
             direction > 0 ? this.entries.push(e) : this.entries.unshift(e)
             this.layoutEntry(e)
-            if (current && oldTop != null) this.programmaticScroll(this.element.scrollLeft,
-                this.element.scrollTop + current.element.getBoundingClientRect().top - oldTop)
+            if (current && oldRect) {
+                const rect = current.element.getBoundingClientRect()
+                this.programmaticScroll(this.element.scrollLeft + rect.left - oldRect.left,
+                    this.element.scrollTop + rect.top - oldRect.top)
+            }
             this.onLoad(e.iframe.contentDocument, e.index)
             e.announced = true
             e = null
@@ -437,8 +490,10 @@ export class PdfScrollReader {
                     if (!edge || current < 0) break
                     const count = direction > 0 ? this.entries.length - current - 1 : current
                     const wanted = direction === travel ? this.budget.ahead : 1
-                    const covered = direction > 0 ? edge.element.offsetTop + edge.plan.height >= this.element.scrollTop + this.bounds().height * 2
-                        : edge.element.offsetTop <= this.element.scrollTop - this.bounds().height
+                    const viewSize = this.isHorizontal ? this.viewport.width : this.bounds().height
+                    const scroll = this.axisScroll()
+                    const covered = direction > 0 ? this.axisStart(edge) + this.axisSize(edge) >= scroll + viewSize * 2
+                        : this.axisStart(edge) <= scroll - viewSize
                     if (count >= wanted && covered) break
                     if (!await this.extend(direction)) break
                 }
@@ -464,9 +519,17 @@ export class PdfScrollReader {
     }
     changed(record) {
         if (!this.active || this.destroyed) return
-        if (record && this.element.scrollTop !== this.lastTop)
-            this.direction = this.element.scrollTop > this.lastTop ? 1 : -1
+        if (record) {
+            if (this.isHorizontal) {
+                if (this.element.scrollLeft !== this.lastLeft) {
+                    const delta = this.element.scrollLeft - this.lastLeft
+                    this.direction = (this.isReverse ? -delta : delta) > 0 ? 1 : -1
+                }
+            } else if (this.element.scrollTop !== this.lastTop)
+                this.direction = this.element.scrollTop > this.lastTop ? 1 : -1
+        }
         this.lastTop = this.element.scrollTop
+        this.lastLeft = this.element.scrollLeft
         this.savedLocation = this.location
         if (this.savedLocation) {
             const l = this.savedLocation
