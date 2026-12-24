@@ -98,6 +98,7 @@ import 'package:anx_reader/widgets/reading_page/more_settings/page_turning/diagr
 import 'package:anx_reader/widgets/reading_page/more_settings/page_turning/types_and_icons.dart';
 import 'package:anx_reader/widgets/reading_page/style_widget.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -291,6 +292,86 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
   bool get _isTopOfNavigationStack =>
       ModalRoute.of(context)?.isCurrent ?? false;
 
+  int _pageCurlNavigation = 0;
+  InAppWebViewController? _pageCurlCaptureController;
+  static final _pageCurlBookExtension =
+      RegExp(r'\.(epub|txt)$', caseSensitive: false);
+
+  bool _canCapturePageCurl(InAppWebViewController controller, int navigation) =>
+      mounted &&
+      _brightnessWebViewReady &&
+      _readerReady &&
+      navigation == _pageCurlNavigation &&
+      identical(controller, webViewController) &&
+      _isTopOfNavigationStack &&
+      !supportsDocumentImages &&
+      _pageCurlBookExtension.hasMatch(widget.book.filePath) &&
+      stylePrefs.pageCurl &&
+      stylePrefs.pageTurnStyle == PageTurn.slide &&
+      !Prefs().enableJsForEpub &&
+      !Prefs().eInkMotionDisabled &&
+      !MediaQuery.disableAnimationsOf(context);
+
+  Future<String?> _capturePageCurl(
+      InAppWebViewController controller,
+      Uri readerUrl,
+      int navigation,
+      JavaScriptHandlerFunctionData caller) async {
+    final origin = caller.origin.uriValue;
+    if (!caller.isMainFrame ||
+        caller.args.isNotEmpty ||
+        origin.scheme != readerUrl.scheme ||
+        origin.authority != readerUrl.authority ||
+        caller.requestUrl.uriValue != readerUrl ||
+        identical(_pageCurlCaptureController, controller) ||
+        !_canCapturePageCurl(controller, navigation)) {
+      return null;
+    }
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize || box.size.isEmpty) return null;
+    final size = box.size;
+    final pixelRatio = MediaQuery.devicePixelRatioOf(context);
+    final longestEdge = size.longestSide * pixelRatio;
+    final pixels = size.width * size.height * pixelRatio * pixelRatio;
+    // Windows captures the viewport at its original resolution. Android
+    // records a bounded hardware frame directly from the reader WebView.
+    if (!pixels.isFinite ||
+        longestEdge <= 0 ||
+        (AnxPlatform.isWindows &&
+            (longestEdge > 2560 || pixels > 4 * 1024 * 1024)) ||
+        (AnxPlatform.isAndroid && pixels > 8 * 1024 * 1024)) {
+      return null;
+    }
+    _pageCurlCaptureController = controller;
+    try {
+      final bytes = AnxPlatform.isAndroid
+          ? await const MethodChannel('com.modu.reader/page_curl')
+              .invokeMethod<Uint8List>('capture', controller.getViewId())
+          : await controller.takeScreenshot(
+              screenshotConfiguration: ScreenshotConfiguration(
+                snapshotWidth: size.width * (1440 / longestEdge).clamp(0.0, 1.0),
+                compressFormat: CompressFormat.JPEG,
+                quality: 78,
+                afterScreenUpdates: false,
+              ),
+            );
+      if (!_canCapturePageCurl(controller, navigation) ||
+          bytes == null ||
+          bytes.length < 3 ||
+          bytes.length > 320 * 1024 ||
+          bytes[0] != 0xff ||
+          bytes[1] != 0xd8) {
+        return null;
+      }
+      return 'data:image/jpeg;base64,${base64Encode(bytes)}';
+    } catch (_) {
+      return null;
+    } finally {
+      if (identical(_pageCurlCaptureController, controller)) {
+        _pageCurlCaptureController = null;
+      }
+    }
+  }
 
   Future<bool?> requestNativeFocus() async {
     if (!mounted || !_readerReady || !_isTopOfNavigationStack) return false;
@@ -429,8 +510,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
             mounted &&
             _einkReaderActive &&
             Prefs().eInkMode &&
-            Prefs().eInkRefreshPages > 0 &&
-            supportsDocumentImages);
+            Prefs().eInkRefreshPages > 0);
   });
 
   void _configureEinkPreferences() {
@@ -446,26 +526,22 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
     _einkPageRefresh.configure(
         active: mounted &&
             _einkReaderActive &&
-            Prefs().eInkMode &&
-            supportsDocumentImages,
+            Prefs().eInkMode,
         interval: Prefs().eInkRefreshPages);
   }
 
   Future<bool> refreshEinkScreen() async {
-    if (!mounted || !Prefs().eInkMode || !supportsDocumentImages) return false;
+    if (!mounted || !Prefs().eInkMode) return false;
     final success = await einkRefresh.refresh(
         canRefresh: () =>
-            mounted && Prefs().eInkMode && supportsDocumentImages);
+            mounted && Prefs().eInkMode);
     if (success) _einkPageRefresh.reset();
     return success;
   }
 
   void _observeEinkPage(Map<String, dynamic> location) {
-    if (!supportsDocumentImages) return;
-    final region = location['pdfRegion'];
-    final raw = region is Map ? region['page'] : null;
-    final chapter = location['currentChapter'];
-    final page = raw is int ? raw : (chapter is int ? chapter - 1 : -1);
+    final page = einkPageKey(location, document: supportsDocumentImages);
+    if (page == null) return;
     _configureEinkPreferences();
     _einkPageRefresh.observe(page,
         readingAction: location['readingAction'] == true);
@@ -1139,6 +1215,22 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
     }());
   }
 
+  Future<int?> chapterWordCount(String href) async {
+    if (!mounted || !_readerReady || supportsDocumentImages || href.isEmpty) {
+      return null;
+    }
+    try {
+      final result = await webViewController.callAsyncJavaScript(
+          functionBody: 'return await window.getChapterWordCount?.(href);',
+          arguments: {'href': href});
+      final count = result?.value;
+      return count is num && count > 0 ? count.toInt() : null;
+    } on Exception {
+      // Closing the book or an unreadable section leaves the original label.
+      return null;
+    }
+  }
+
   void turnPageFromKeyboard(int direction) {
     if (direction != 1 && direction != -1) return;
     if (readingPageKey.currentState?.isReflowActive == true) {
@@ -1394,7 +1486,9 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
   Future<String> initTts(
       {String? fromCfi, bool preserveReadingPosition = false}) async {
     if (readingPageKey.currentState?.isReflowReading == true) return '';
-    _ttsMaxCharacters = Prefs().ttsBufferSettings.maxCharacters;
+    final settings = Prefs().ttsBufferSettings;
+    _ttsMaxCharacters = settings.maxCharacters;
+    _ttsSentenceMode = settings.sentenceMode;
     final result = await waitForTtsReader(
         'start',
         () => webViewController.callAsyncJavaScript(
@@ -1410,6 +1504,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
   }
 
   Future<void> ttsStop() async {
+    _ttsSentenceMode = null;
     if (readingPageKey.currentState?.isReflowReading == true) return;
     await webViewController.callAsyncJavaScript(
         functionBody: 'return ttsStop()');
@@ -1434,8 +1529,11 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
   }
 
   int _ttsMaxCharacters = 240;
+  bool? _ttsSentenceMode;
+  bool get ttsSentenceMode =>
+      _ttsSentenceMode ?? Prefs().ttsBufferSettings.sentenceMode;
   String get _ttsModeScript =>
-      'window.ttsSetParagraphMode(${getTtsService(Prefs().ttsService).isOnline}, $_ttsMaxCharacters);\n';
+      'window.ttsSetParagraphMode(${getTtsService(Prefs().ttsService).isOnline}, $_ttsMaxCharacters, $ttsSentenceMode);\n';
 
   Future<String> _ttsTextCall(String function) async {
     if (readingPageKey.currentState?.isReflowReading == true) return '';
@@ -1899,6 +1997,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
     });
   }
 
+  bool _checkedOpeningProgress = false;
   bool _readerPositionInitialized = false;
 
   bool _restoringNarration = false;
@@ -2171,6 +2270,17 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
             _readerReady = true;
             _readerLoadFailed = false;
           });
+          if (!_checkedOpeningProgress &&
+              widget.cfi == null &&
+              Prefs().progressOnly &&
+              Prefs().webdavStatus &&
+              Prefs().autoSync) {
+            _checkedOpeningProgress = true;
+            // The revision listener applies the merged cursor without blocking rendering.
+            unawaited(ref
+                .read(syncProvider.notifier)
+                .syncData(SyncDirection.both, null, immediate: true));
+          }
           if (isPdfDocument) unawaited(_loadPdfNumbering());
           widget.onFirstPaint?.call();
           _configureEinkPreferences();
@@ -2757,7 +2867,9 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
         .catchError((_) => null));
   }
 
-  Future<void> onWebViewCreated(InAppWebViewController controller) async {
+  Future<void> onWebViewCreated(InAppWebViewController controller,
+      {Uri? pageCurlReaderUrl}) async {
+    final navigation = _pageCurlNavigation;
     if (AnxPlatform.isAndroid) {
       await InAppWebViewController.setWebContentsDebuggingEnabled(
         kDebugMode,
@@ -2768,6 +2880,12 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
     _updateBookBrightness();
     setHandler(controller);
     _registerChapterContentBridge();
+    if (pageCurlReaderUrl != null) {
+      controller.addJavaScriptHandler(
+          handlerName: 'capturePageCurl',
+          callback: (JavaScriptHandlerFunctionData caller) => _capturePageCurl(
+              controller, pageCurlReaderUrl, navigation, caller));
+    }
 
     // Translation starts only from an explicit action in this reader session.
   }
@@ -3270,6 +3388,13 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
 
   Widget buildWebviewWithIOSWorkaround(
       BuildContext context, String url, String initialCfi) {
+    // Books with publisher scripts can reach parent APIs on some WebViews.
+    // Only bind the capture bridge to the original script-disabled reader.
+    final canBindPageCurl = !Prefs().enableJsForEpub &&
+        (AnxPlatform.isAndroid ||
+            AnxPlatform.isIOS ||
+            AnxPlatform.isMacOS ||
+            AnxPlatform.isWindows);
     final webView = RecoverableWebView(
       onGone: () {
         _brightnessWebViewReady = false;
@@ -3310,7 +3435,12 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
         ),
         initialSettings: initialSettings,
         contextMenu: contextMenu,
-        onLoadStop: (controller, uri) => onWebViewCreated(controller),
+        onLoadStart: (_, __) => _pageCurlNavigation++,
+        onLoadStop: (controller, uri) => onWebViewCreated(controller,
+            pageCurlReaderUrl:
+                canBindPageCurl && uri?.uriValue == readerUrl.uriValue
+                    ? readerUrl.uriValue
+                    : null),
         onReceivedError: (_, request, __) {
           if (request.isForMainFrame == true) _showReaderLoadFailure();
         },

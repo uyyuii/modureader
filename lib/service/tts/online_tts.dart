@@ -8,6 +8,8 @@ import 'package:anx_reader/models/tts_role_config.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/page/reading_page.dart';
 import 'package:anx_reader/service/tts/base_tts.dart';
+import 'package:anx_reader/service/tts/deepseek_tts_backend.dart';
+import 'package:anx_reader/service/tts/deepseek_wave.dart';
 import 'package:anx_reader/service/tts/edge_tts_backend.dart';
 import 'package:anx_reader/service/tts/openai_tts_backend.dart';
 import 'package:anx_reader/service/tts/readany_compatible_tts_backend.dart';
@@ -101,6 +103,8 @@ class OnlineTts extends BaseTts {
   }
 
   StreamSubscription<void>? _playerCompleteSubscription;
+  StreamSubscription<Duration>? _deepSeekPositions;
+  int? _deepSeekLastPositionMs;
   Future<void>? _stopping;
 
   // ============ Ordered Buffer ============
@@ -340,6 +344,16 @@ class OnlineTts extends BaseTts {
         }),
       );
 
+  BytesSource _playbackSource(Uint8List bytes, double playbackRate) {
+    if (AnxPlatform.isAndroid && backend is DeepSeekTtsProvider) {
+      // Keep cached audio unchanged when the reader changes speed or replays.
+      bytes = checkedDeepSeekWave(bytes, androidPlaybackRate: playbackRate) ??
+          bytes;
+    }
+    if (_deepSeekPositions != null) _deepSeekLastPositionMs = null;
+    return BytesSource(bytes, mimeType: ttsAudioMimeType(bytes));
+  }
+
   Future<AudioPlayer> _ensurePlayer({bool preview = false}) async {
     if (_player != null) {
       await _player!.setAudioContext(_audioContext(preview: preview));
@@ -351,7 +365,19 @@ class OnlineTts extends BaseTts {
       await player.setPlayerMode(PlayerMode.mediaPlayer);
       await player.setAudioContext(_audioContext(preview: preview));
       await player.setVolume(volume);
+      if (backend case DeepSeekTtsProvider(webSocket: true)) {
+        // Some players seek to zero before emitting the completion event.
+        _deepSeekPositions = player.onPositionChanged.listen((position) {
+          if (identical(_player, player) && position.inMilliseconds > 0) {
+            _deepSeekLastPositionMs = position.inMilliseconds;
+          }
+        });
+      }
       _playerCompleteSubscription = player.onPlayerComplete.listen((_) {
+        if (identical(_player, player) && _deepSeekPositions != null) {
+          AnxLog.info('DeepSeek WebSocket playback complete '
+              'lastObservedMs=${_deepSeekLastPositionMs ?? "unknown"}');
+        }
         if (identical(_player, player) &&
             _playbackCompleter?.isCompleted == false) {
           _playbackCompleter!.complete();
@@ -377,11 +403,14 @@ class OnlineTts extends BaseTts {
 
   Future<void> _releasePlayer(
       AudioPlayer? player, StreamSubscription<void>? subscription) async {
+    final positions = _deepSeekPositions;
+    _deepSeekPositions = null;
     // Detach before awaiting. A plugin failure must not retain a half-disposed
     // player or prevent subsequent cleanup/restart from the notification.
     for (final release in <Future<void> Function()>[
       if (player != null) player.stop,
       if (subscription != null) subscription.cancel,
+      if (positions != null) positions.cancel,
       if (player != null) player.dispose,
     ]) {
       try {
@@ -801,8 +830,6 @@ class OnlineTts extends BaseTts {
         // cursor-advance path below, but never reach the audio player.
         if (!segment.isSilent) {
           _playbackCompleter = Completer<void>();
-          final source = BytesSource(segment.audio!,
-              mimeType: ttsAudioMimeType(segment.audio!));
 
           try {
             if (_playOverride != null) {
@@ -817,7 +844,8 @@ class OnlineTts extends BaseTts {
               await _applyLocalPitch(audioPlayer!);
               final stopTracking = _trackSpeechProgress(audioPlayer, segment);
               try {
-                await audioPlayer.play(source);
+                await audioPlayer
+                    .play(_playbackSource(segment.audio!, playbackRate));
                 // A new source resets MediaEngine's playback rate on Windows.
                 // Re-apply it after play() so the next sentence keeps the
                 // speed shown in the slider.
@@ -1180,7 +1208,7 @@ class OnlineTts extends BaseTts {
     final bytes =
         await backend.speak(content, voice, synthesisRate, _synthesisPitch);
     if (bytes.isNotEmpty) {
-      final source = BytesSource(bytes, mimeType: ttsAudioMimeType(bytes));
+      final source = _playbackSource(bytes, playbackRate);
       if (_usesPlaybackRate) {
         await audioPlayer.setPlaybackRate(playbackRate);
       }

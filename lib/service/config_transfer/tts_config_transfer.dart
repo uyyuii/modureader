@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:anx_reader/models/tts_buffer_settings.dart';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/service/tts/deepseek_websocket.dart';
 import 'package:anx_reader/service/tts/tts_service.dart';
 
 /// A complete, versioned snapshot. Parsing never changes preferences or starts TTS.
@@ -110,9 +111,12 @@ class TtsConfigTransfer {
         final value = config[key] as String?;
         if (value == null || value.trim().isEmpty) continue;
         final uri = Uri.tryParse(value.trim());
-        if (uri == null ||
-            !['https', 'http'].contains(uri.scheme) ||
-            uri.host.isEmpty) {
+        final valid = id == TtsService.deepseekWs.name
+            ? isDeepSeekWebSocketUri(uri)
+            : uri != null &&
+                ['https', 'http'].contains(uri.scheme) &&
+                uri.host.isNotEmpty;
+        if (!valid) {
           throw const FormatException('接口地址无效 / Invalid service URL');
         }
       }

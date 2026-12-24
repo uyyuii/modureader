@@ -5,7 +5,7 @@ import { textWalker } from './text-walker.js'
 import { Translator, TranslationMode } from './translator.js'
 import { imageFootnoteText } from './image-footnotes.js'
 import { repairSelfReferentialNotes } from './footnote-links.js'
-const { TTS } = await import('./tts.js')
+const { TTS, TranslatedTTS } = await import('./tts.js')
 
 const SEARCH_PREFIX = 'foliate-search:'
 
@@ -814,6 +814,7 @@ export class View extends HTMLElement {
   }
   collectTTSDetails(count, options = {}) {
     const details = this.tts.collectDetails(count, options)
+    if (this.tts instanceof TranslatedTTS) return details
     // Only the normal sequential producer looks across chapters. Other peek
     // offsets retain their existing, chapter-local semantics.
     if (!options.includeCurrent || (options.offset ?? 1) !== 1) return details
@@ -826,7 +827,7 @@ export class View extends HTMLElement {
       if (!entry?.doc) break
       entry.peek ??= new TTS(entry.doc, textWalker, null,
         range => this.getCFI(index, range),
-        { paragraphMode: this.ttsParagraphMode === true, maxCharacters: this.ttsMaxCharacters })
+        { paragraphMode: this.ttsParagraphMode === true, sentenceMode: this.ttsSentenceMode === true, maxCharacters: this.ttsMaxCharacters })
       details.push(...entry.peek.collectDetails(count - details.length, { includeCurrent: true }))
     }
     return details
@@ -837,6 +838,8 @@ export class View extends HTMLElement {
     if (!isCurrent()) return false
     if (!doc?.body) throw new Error('Speech chapter has no text document')
     this.initTTS(false, { force: true, content: { doc, index }, detached: true })
+    // Detached translated spans belong only to this speech session.
+    if (this.tts instanceof TranslatedTTS) this.discardTTSSection(index)
     return true
   }
   // Never awaited by the speech cursor. A suspended WebView layout must not
@@ -858,7 +861,7 @@ export class View extends HTMLElement {
       if (!content) return
       const range = anchor(content.doc)
       const obj = this.#getOverlayer(index)
-      if (obj) {
+      if (obj && !this.disableSpeechHighlight) {
         obj.overlayer.remove(this.oldValue)
         obj.overlayer.add(cfi, range, Overlayer.highlight, { color: '#39c5bc83' })
         this.oldValue = cfi
@@ -923,13 +926,15 @@ export class View extends HTMLElement {
     if (this.tts && !force) return
 
     const { doc, index } = content ?? this.renderer.getContents()[0];
-    if (this.tts && this.tts.doc === doc) return;
+    const source = this.#translator.speechSource(doc)
+    if (this.tts && this.tts.doc === doc && !source && !(this.tts instanceof TranslatedTTS)) return;
     this.#getOverlayer(this.tts?.sectionIndex ?? index)?.overlayer.remove(this.oldValue)
     this.oldValue = null
     this.renderer.pinTtsSection?.(detached ? null : index)
-    this.tts = new TTS(
+    const Speech = source ? TranslatedTTS : TTS
+    this.tts = new Speech(
       doc,
-      textWalker,
+      source ?? textWalker,
       (range) => {
         const value = this.getCFI(index, range)
         this.#ttsPresentation = { cfi: value, tts: this.tts, follow: !this.ttsRestoring }
@@ -944,7 +949,7 @@ export class View extends HTMLElement {
         return value;
       },
       (range) => this.getCFI(index, range),
-      { paragraphMode: this.ttsParagraphMode === true, maxCharacters: this.ttsMaxCharacters },
+      { paragraphMode: this.ttsParagraphMode === true, sentenceMode: this.ttsSentenceMode === true, maxCharacters: this.ttsMaxCharacters },
     );
     this.tts.sectionIndex = index;
     this.#warmTTSSections()

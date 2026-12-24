@@ -31,6 +31,7 @@ import 'package:anx_reader/widgets/highlight_digit.dart';
 import 'package:anx_reader/widgets/hint/hint_banner.dart';
 import 'package:anx_reader/widgets/book_review/book_review_card.dart';
 import 'package:anx_reader/widgets/weread/weread_book_card.dart';
+import 'package:anx_reader/widgets/bangumi/bangumi_book_card.dart';
 import 'package:anx_reader/widgets/book_detail_typography.dart';
 import 'package:anx_reader/widgets/reading_round/reading_rounds_card.dart';
 import 'package:file_picker/file_picker.dart';
@@ -81,6 +82,21 @@ class _BookDetailState extends ConsumerState<BookDetail> {
   Future<void> _adoptWereadMetadata({
     String? description,
     Uint8List? cover,
+  }) =>
+      _adoptExternalMetadata(
+          source: 'weread', description: description, cover: cover);
+
+  Future<void> _adoptBangumiMetadata({
+    String? description,
+    Uint8List? cover,
+  }) =>
+      _adoptExternalMetadata(
+          source: 'bangumi', description: description, cover: cover);
+
+  Future<void> _adoptExternalMetadata({
+    required String source,
+    String? description,
+    Uint8List? cover,
   }) async {
     String? coverPath;
     File? created;
@@ -93,7 +109,7 @@ class _BookDetailState extends ConsumerState<BookDetail> {
           final png = await frame.image.toByteData(format: ImageByteFormat.png);
           if (png == null) throw StateError('Invalid cover');
           coverPath =
-              'cover/weread-${_book.id}-${DateTime.now().microsecondsSinceEpoch}.png';
+              'cover/$source-${_book.id}-${DateTime.now().microsecondsSinceEpoch}.png';
           created = File(getBasePath(coverPath));
           await created.parent.create(recursive: true);
           await created.writeAsBytes(png.buffer.asUint8List(), flush: true);
@@ -550,6 +566,10 @@ class _BookDetailState extends ConsumerState<BookDetail> {
         padding: const EdgeInsets.all(12),
         child: AsyncSkeletonWrapper(
           asyncValue: ref.watch(bookTagEditorProvider(widget.book.id)),
+          // The loading frame has no real tag data yet; an explicit empty
+          // mock avoids the noisy "no default mock" fallback in
+          // AsyncSkeletonWrapper and lets the section skeleton render.
+          mock: const BookTagState(tags: <Tag>[], attachedIds: <int>{}),
           builder: (state, _) {
             final notifier = ref.read(
               bookTagEditorProvider(widget.book.id).notifier,
@@ -932,6 +952,10 @@ class _BookDetailState extends ConsumerState<BookDetail> {
                                       book: _book,
                                       onAdopt: _adoptWereadMetadata,
                                     ),
+                                    BangumiBookCard(
+                                      book: _book,
+                                      onAdopt: _adoptBangumiMetadata,
+                                    ),
                                   ],
                                 ),
                               ),
@@ -967,6 +991,10 @@ class _BookDetailState extends ConsumerState<BookDetail> {
                               WereadBookCard(
                                 book: _book,
                                 onAdopt: _adoptWereadMetadata,
+                              ),
+                              BangumiBookCard(
+                                book: _book,
+                                onAdopt: _adoptBangumiMetadata,
                               ),
                               const SizedBox(height: 15),
                               buildMoreDetail(),

@@ -6,6 +6,7 @@ import 'package:anx_reader/models/tts_role_config.dart';
 import 'package:anx_reader/page/reading_page.dart';
 import 'package:anx_reader/service/tts/base_tts.dart';
 import 'package:anx_reader/service/tts/online_tts.dart';
+import 'package:anx_reader/service/tts/system_tts.dart';
 import 'package:anx_reader/service/tts/tts_page_source.dart';
 import 'package:anx_reader/service/tts/tts_factory.dart';
 import 'package:anx_reader/service/tts/tts_media_state.dart';
@@ -49,6 +50,12 @@ class TtsHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         _stopReaderOverride = stopReader;
 
   BaseTts get tts => _ttsFactory.current;
+
+  bool get onlineSentenceMode =>
+      tts is OnlineTts &&
+      tts.pageSource == null &&
+      (epubPlayerKey.currentState?.ttsSentenceMode ??
+          Prefs().ttsBufferSettings.sentenceMode);
 
   /// Book currently attached to narration, used by per-book voice settings.
   int? get playingBookId => int.tryParse(mediaItem.value?.id ?? '');
@@ -117,7 +124,12 @@ class TtsHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     tts.ttsStateNotifier.addListener(_syncPlaybackState);
     tts.bufferingNotifier.addListener(_syncPlaybackState);
     // Rebind on every backend switch: the factory may have created a new TTS.
-    if (tts is OnlineTts) tts.roleConfigResolver = _resolveRoleConfig;
+    // Both online and system engines consume the same narration/dialogue plan.
+    // Test doubles implementing only the playback surface stay untouched.
+    if (tts is OnlineTts || tts is SystemTts) {
+      tts.roleConfigResolver = _resolveRoleConfig;
+    }
+    readingPageKey.currentState?.refreshDocumentReaderActivity();
   }
 
   /// Narration/dialogue voices for the book currently playing. Read on every
@@ -138,7 +150,9 @@ class TtsHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     }
     playbackState.add(ttsMediaState(
         playbackState.value, tts.ttsStateNotifier.value,
-        chinese: _chinese, buffering: tts.bufferingNotifier.value));
+        sentenceMode: onlineSentenceMode,
+        chinese: _chinese,
+        buffering: tts.bufferingNotifier.value));
     if (tts.ttsStateNotifier.value != TtsStateEnum.stopped) _refreshMetadata();
     if (tts.pageSource == null) {
       unawaited(epubPlayerKey.currentState
@@ -391,7 +405,7 @@ class TtsHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     // Ensure system receives queue + active index for control center metadata.
     _publishMetadata(item);
     playbackState.add(ttsMediaState(playbackState.value, TtsStateEnum.playing,
-            chinese: _chinese)
+            sentenceMode: onlineSentenceMode, chinese: _chinese)
         .copyWith(
       queueIndex: 0,
       updatePosition: Duration.zero,
@@ -428,7 +442,7 @@ class TtsHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       return;
     }
     playbackState.add(ttsMediaState(playbackState.value, TtsStateEnum.paused,
-            chinese: _chinese)
+            sentenceMode: onlineSentenceMode, chinese: _chinese)
         .copyWith(
       queueIndex: queue.value.isNotEmpty ? 0 : null,
     ));
@@ -529,7 +543,9 @@ class TtsHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   Future<void> playNext() async {
     final source = tts.pageSource;
     if (source != null) {
-      if (source.valid) await navigateParagraph(source.nextText, forward: true);
+      if (source.valid) {
+        await navigateParagraph(source.nextTextContinuous, forward: true);
+      }
       return;
     }
     await tts.next();

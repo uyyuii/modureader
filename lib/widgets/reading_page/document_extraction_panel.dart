@@ -1,3 +1,4 @@
+import 'package:anx_reader/widgets/settings/ocr_download_error.dart';
 import 'package:anx_reader/widgets/settings/setting_help_title.dart';
 import 'package:anx_reader/utils/app_motion.dart';
 import 'reader_menu_group.dart';
@@ -8,6 +9,7 @@ import 'dart:typed_data';
 import 'package:anx_reader/l10n/modu_strings.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/service/ocr/local_ocr_service.dart';
+import 'package:anx_reader/service/tts/tts_page_source.dart';
 import 'package:anx_reader/service/ocr/ocr_model_store.dart';
 import 'package:anx_reader/service/ocr/ocr_models.dart';
 import 'package:anx_reader/service/ocr/document_page_range.dart';
@@ -78,7 +80,7 @@ class DocumentExtractionPanel extends StatefulWidget {
   final bool comparison;
   final void Function(int page, bool enabled)? onComparisonChanged;
   final Widget? brightness;
-  final Widget Function(String text)? narrationBuilder;
+  final Widget Function(TtsPageSource source)? narrationBuilder;
   final Future<void> Function()? stopNarration;
   final Future<Map<String, dynamic>> Function(int?) info;
   final DocumentRequest render, extractText;
@@ -100,7 +102,7 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
   late final OcrModelStore _store = widget.modelStore ??
       OcrModelStore(model: OcrModels.byId(Prefs().ocrModelId));
   final _surfaceKey = GlobalKey<DocumentReaderSurfaceState>();
-  bool _narrationOpened = false;
+  TtsPageSource? _narrationSource;
   final _textScroll = ScrollController();
   final _pageRange = TextEditingController();
   final _results = <int, String>{};
@@ -138,7 +140,10 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
 
   @override
   void dispose() {
-    if (_narrationOpened) widget.stopNarration?.call();
+    if (_narrationSource != null) {
+      _narrationSource!.invalidate();
+      widget.stopNarration?.call();
+    }
     _generation++;
     _ocr?.cancel();
     _download?.cancel();
@@ -167,10 +172,10 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
     setState(() {
       _busy = true;
       _error = null;
-      _result = null;
+      if (!keepResults) _result = null;
       _reflow = keepResults;
       _progress = null;
-      _preview = null;
+      if (!keepResults) _preview = null;
       _activePage = null;
     });
     try {
@@ -179,7 +184,8 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
       final page = (info['page'] as num).toInt();
       final total = (info['total'] as num).toInt();
       final aspect = (info['width'] as num) / (info['height'] as num);
-      if (page < 0 ||
+      if ((requested != null && page != requested) ||
+          page < 0 ||
           page >= total ||
           !aspect.isFinite ||
           aspect <= 0 ||
@@ -235,15 +241,47 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
     return page >= 0 && page < _total ? page : null;
   }
 
+  String get _spoken => _formatted[_page]?.spoken ?? _result!;
+  String get _chapter => t('第 ${_page + 1} 页', 'Page ${_page + 1}');
+
+  Future<bool> _continueNarration(
+      TtsPageSource source, bool Function() current) async {
+    final target = _adjacentPage(1);
+    if (!mounted || !current() || _busy || !_reflow || target == null) {
+      return false;
+    }
+    // Prepare the text first so a cancelled or failed OCR job keeps the current page.
+    if (!_results.containsKey(target)) {
+      await _extract(toAi: false, pages: [target], narration: true);
+      if (!mounted || !current() || _stopped) return false;
+      if (!_results.containsKey(target)) {
+        throw StateError('Next extraction unavailable');
+      }
+    }
+    final loaded = await _load(target, keepResults: true);
+    if (!mounted || !current() || _stopped) return false;
+    if (!loaded || _result == null) {
+      throw StateError('Next preview unavailable');
+    }
+    if (_textScroll.hasClients) _textScroll.jumpTo(0);
+    source.replacePage(_spoken, chapter: _chapter);
+    return true;
+  }
+
+  Future<void> _stopNarration() async {
+    final source = _narrationSource;
+    if (source == null) return;
+    _narrationSource = null;
+    source.invalidate();
+    _surfaceKey.currentState?.closeMenu();
+    await widget.stopNarration?.call();
+  }
+
   Future<void> _navigate(int direction) async {
     final page = _adjacentPage(direction);
     if (_busy || page == null) return;
-    if (_narrationOpened) {
-      _surfaceKey.currentState?.closeMenu();
-      await widget.stopNarration?.call();
-      if (!mounted) return;
-      _narrationOpened = false;
-    }
+    await _stopNarration();
+    if (!mounted) return;
     final previewText = _reflow;
     if (await _load(page, keepResults: previewText)) {
       if (previewText && _result == null) {
@@ -254,11 +292,8 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
   }
 
   Future<void> _toggleResult() async {
-    if (_narrationOpened) {
-      await widget.stopNarration?.call();
-      if (!mounted) return;
-      _narrationOpened = false;
-    }
+    await _stopNarration();
+    if (!mounted) return;
     _surfaceKey.currentState?.closeMenu();
     setState(() => _reflow = !_reflow);
   }
@@ -316,10 +351,10 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
         }
       });
       if (mounted && !token.isCancelled) setState(() => _needsModel = false);
-    } catch (_) {
+    } catch (error) {
       if (mounted && !token.isCancelled) {
-        setState(() => _error = t('模型下载或校验失败。请检查网络后重试，已完成的模型文件会保留。',
-            'Model download or verification failed. Check your connection and retry; verified files are retained.'));
+        final message = ocrDownloadError(_store, error, t);
+        setState(() => _error = message);
       }
     } finally {
       _download = null;
@@ -335,8 +370,10 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
   Future<void> _extract(
       {required bool toAi,
       required List<int> pages,
-      bool refresh = false}) async {
+      bool refresh = false,
+      bool narration = false}) async {
     if (!mounted || _busy || _preview == null) return;
+    _stopped = false;
     final cancel = OcrCancellation();
     _ocr = cancel;
     setState(() {
@@ -410,7 +447,7 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
         final text = result.text;
         cancel.check();
         if (!mounted) return;
-        if (text.trim().isEmpty && !_multiple) {
+        if (text.trim().isEmpty && !_multiple && !narration) {
           setState(() => _error = t('未找到可识别文字。请框选单栏、放正页面后重试。',
               'No text found. Select a single upright column and retry.'));
           return;
@@ -449,6 +486,7 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
           _result = _results[_page];
         });
       }
+      if (narration) return;
       if (toAi && _complete && _draft.trim().isNotEmpty) {
         Navigator.of(context).pop(_draft);
       } else {
@@ -672,6 +710,8 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
   Future<void> _editSavedPage() async {
     final page = _savedPages[_page], store = widget.reflowStore;
     if (_busy || page == null || store == null) return;
+    await _stopNarration();
+    if (!mounted) return;
     final edited = await editSavedDocumentPage(context, store, page);
     if (!mounted || edited == null) return;
     setState(() {
@@ -685,6 +725,8 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
 
   Future<void> _recognizeSavedPage() async {
     if (_busy || !await confirmDocumentRecognition(context) || !mounted) return;
+    await _stopNarration();
+    if (!mounted) return;
     setState(() => _forceOcr = true);
     await _extract(toAi: false, pages: [_page], refresh: true);
   }
@@ -694,11 +736,14 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
         key: _surfaceKey,
         inlineTools: true,
         narration: _reflow &&
-                _result?.trim().isNotEmpty == true &&
+                (_result?.trim().isNotEmpty == true || _narrationSource != null) &&
                 widget.narrationBuilder != null
             ? Builder(builder: (_) {
-                _narrationOpened = true;
-                return widget.narrationBuilder!(_result!);
+                final source = _narrationSource ??= TtsPageSource(_spoken,
+                    chapter: _chapter,
+                    onNextPage: _continueNarration,
+                    onCancelAdvance: _stop);
+                return widget.narrationBuilder!(source);
               })
             : null,
         header: Row(children: [

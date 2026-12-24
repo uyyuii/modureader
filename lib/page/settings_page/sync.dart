@@ -72,6 +72,7 @@ class _SyncSettingState extends ConsumerState<SyncSetting> {
     final protocol = SyncClientFactory.getCurrentSyncProtocol();
     final s3 = protocol == SyncProtocol.s3;
     final canConfigure = !Prefs().webdavStatus;
+    final colors = Theme.of(context).colorScheme;
     return settingsSections(
       sections: [
         SettingsSection(
@@ -148,6 +149,116 @@ class _SyncSettingState extends ConsumerState<SyncSetting> {
           title: Text(ModuStrings.text(context, '云端同步', 'Cloud sync')),
           tiles: [
             webdavSwitch(context, setState, ref),
+            CustomSettingsTile(
+              key: const ValueKey('sync-scope'),
+              child: RadioGroup<SyncScope>(
+                groupValue: Prefs().syncScope,
+                onChanged: (scope) async {
+                  if (scope == null || scope == Prefs().syncScope) return;
+                  if (Sync().hasActiveTransfers) {
+                    AnxToast.show(ModuStrings.text(context, '请等待当前同步结束。',
+                        'Wait for the current sync to finish.'));
+                    return;
+                  }
+                  await Prefs().setSyncScope(scope);
+                  if (mounted) setState(() {});
+                },
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding:
+                          const EdgeInsetsDirectional.fromSTEB(16, 12, 16, 4),
+                      child: Text(
+                          ModuStrings.text(context, '同步范围', 'Sync scope'),
+                          style: Theme.of(context).textTheme.titleSmall),
+                    ),
+                    RadioListTile<SyncScope>(
+                      value: SyncScope.full,
+                      title:
+                          Text(ModuStrings.text(context, '完整同步', 'Full sync')),
+                      subtitle: Text(ModuStrings.text(
+                          context,
+                          '同步书籍文件、封面及全部阅读数据。',
+                          'Sync book files, covers and all reading data.')),
+                    ),
+                    RadioListTile<SyncScope>(
+                      value: SyncScope.reading,
+                      title: Text(ModuStrings.text(
+                          context, '阅读记录同步', 'Reading data sync')),
+                      subtitle: Text(ModuStrings.text(
+                          context,
+                          '同步进度、书签、笔记、划线、书评及阅读时长，不传输书籍和封面。',
+                          'Sync progress, bookmarks, notes, highlights, reviews and reading time. Books and covers stay on each device.')),
+                    ),
+                    RadioListTile<SyncScope>(
+                      value: SyncScope.lightweight,
+                      title: Wrap(
+                        spacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(ModuStrings.text(
+                              context, '轻量同步', 'Lightweight sync')),
+                          Badge(
+                            backgroundColor: colors.secondaryContainer,
+                            textColor: colors.onSecondaryContainer,
+                            label: Text(
+                                ModuStrings.text(context, '省流量', 'Saves data')),
+                          ),
+                        ],
+                      ),
+                      subtitle: Text(ModuStrings.text(
+                          context,
+                          '仅同步阅读进度和书签。使用独立同步目录，请在各设备选择此模式并导入相同文件。',
+                          'Sync only progress and bookmarks in a separate folder. Select this mode and import identical files on each device.')),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (!iCloud)
+              SettingsTile.navigation(
+                  key: const ValueKey('sync-server-config'),
+                  title: Text(s3
+                      ? ModuStrings.text(context, '对象存储（S3 兼容）',
+                          'Object storage (S3 compatible)')
+                      : L10n.of(context).settingsSyncWebdav),
+                  leading: const Icon(Icons.cloud),
+                  description: s3
+                      ? Text(ModuStrings.text(context, "各设备填写相同的桶和同步目录。",
+                          "Use the same bucket and sync folder on each device."))
+                      : Text(ModuStrings.text(
+                          context,
+                          "各设备连接同一同步目录，即可同步书籍、笔记和阅读进度。",
+                          "Connect each device to the same folder to sync books, notes and reading progress.")),
+                  value: Text(
+                      Prefs().getSyncInfo(protocol)[s3 ? 'bucket' : 'url'] ??
+                          ModuStrings.text(context, '未设置', 'Not configured')),
+                  enabled: canConfigure,
+                  onPressed: (context) async {
+                    if (Sync().hasActiveTransfers) {
+                      AnxToast.show(ModuStrings.text(context, '请等待传输结束后再修改。',
+                          'Wait for transfers to finish before changing settings.'));
+                      return;
+                    }
+                    if (s3) {
+                      final values = await showDialog<Map<String, dynamic>>(
+                          context: context,
+                          barrierDismissible: false,
+                          animationStyle: AppMotion.style,
+                          builder: (_) => S3SettingsDialog(
+                              initial: Prefs().getSyncInfo(SyncProtocol.s3)));
+                      if (values != null &&
+                          !Sync().hasActiveTransfers &&
+                          !Prefs().webdavStatus) {
+                        Prefs().setSyncInfo(SyncProtocol.s3, values);
+                        SyncClientFactory.initializeCurrentClient();
+                      }
+                    } else {
+                      await showWebdavDialog(context);
+                    }
+                    if (mounted) setState(() {});
+                  }),
             SettingsTile.navigation(
                 title: Text(s3
                     ? ModuStrings.text(context, '对象存储（S3 兼容）',
@@ -241,20 +352,6 @@ class _SyncSettingState extends ConsumerState<SyncSetting> {
                       // confirmation step.
                       Sync().pauseAutomaticSync();
                     }
-                  });
-                }),
-            SettingsTile.switchTile(
-                title: Text(ModuStrings.text(
-                    context, '同步书籍文件', 'Sync book files')),
-                description: Text(ModuStrings.text(
-                    context,
-                    "关闭后只同步书架结构、文件夹、封面、进度和笔记，不上传书籍文件本身（各设备需自行导入原书）。",
-                    "Off keeps shelf layout, folders, covers, progress and notes in sync without uploading the book files (import books on each device).")),
-                leading: const Icon(Icons.menu_book_outlined),
-                initialValue: Prefs().syncBookFiles,
-                onToggle: (bool value) {
-                  setState(() {
-                    Prefs().syncBookFiles = value;
                   });
                 }),
             SettingsTile(

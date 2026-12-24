@@ -687,7 +687,9 @@ class ReadingPageState extends ConsumerState<ReadingPage>
         onHostStateChanged: _refreshReaderHostState,
         onDirection: (direction) {
           if (_canUsePageKeys) {
-            epubPlayerKey.currentState?.turnPageFromKeyboard(direction);
+            final reversed = AnxPlatform.isIOS && _stylePrefs.swapPageTurnArea;
+            epubPlayerKey.currentState
+                ?.turnPageFromKeyboard(reversed ? -direction : direction);
           }
         });
     FocusManager.instance.addListener(_updatePageKeys);
@@ -1312,8 +1314,12 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     }
     final player = epubPlayerKey.currentState;
     if (player == null || !player.mounted) return;
-    await TtsHandler().navigateParagraph(
-        forward ? player.ttsNextParagraph : player.ttsPrevParagraph,
+    final handler = TtsHandler();
+    final sentence = handler.onlineSentenceMode;
+    await handler.navigateParagraph(
+        forward
+            ? (sentence ? player.ttsNext : player.ttsNextParagraph)
+            : (sentence ? player.ttsPrev : player.ttsPrevParagraph),
         forward: forward);
     if (mounted && player.mounted && epubPlayerKey.currentState == player) {
       await player.returnToTtsPosition();
@@ -1657,10 +1663,10 @@ class ReadingPageState extends ConsumerState<ReadingPage>
         },
         reflowStore: DocumentReflowStore(bookKey),
         brightness: _documentBrightness(),
-        narrationBuilder: player.isPdfDocument
-            ? null
-            : (text) =>
-                TtsWidget(epubPlayerKey: epubPlayerKey, extractedText: text),
+        narrationBuilder: (source) => TtsWidget(
+            key: ValueKey(source),
+            epubPlayerKey: epubPlayerKey,
+            pageSource: source),
         stopNarration: () => audioHandler.stop(),
         initialTextStyle: textStyles.read(bookKey),
         saveTextStyle: (style) => textStyles.save(bookKey, style),
@@ -2329,6 +2335,8 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                                               _aiChat == null)
                                             Positioned.fill(
                                                 child: TtsQuickToolbar(
+                                              sentenceMode: TtsHandler()
+                                                  .onlineSentenceMode,
                                               floating: true,
                                               stateListenable:
                                                   TtsHandler().ttsStateNotifier,
@@ -2461,6 +2469,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                       _aiChat == null)
                     Positioned.fill(
                       child: TtsQuickToolbar(
+                        sentenceMode: TtsHandler().onlineSentenceMode,
                         floating: true,
                         stateListenable: TtsHandler().ttsStateNotifier,
                         onReturnToPosition: _returnToNarration,

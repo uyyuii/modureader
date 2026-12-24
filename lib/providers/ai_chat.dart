@@ -9,6 +9,7 @@ import 'package:anx_reader/providers/book_toc.dart';
 import 'package:anx_reader/providers/chapter_content_bridge.dart';
 import 'package:anx_reader/providers/current_reading.dart';
 import 'package:anx_reader/service/ai/ai_history.dart';
+import 'package:anx_reader/service/ai/ai_call_purpose.dart';
 import 'package:anx_reader/service/ai/home_ai_execution.dart';
 import 'package:anx_reader/service/ai/dictionary_lookup.dart';
 import 'package:anx_reader/service/ai/dictionary_confirmation.dart';
@@ -46,6 +47,10 @@ class AiChat extends _$AiChat {
   ReadingRequestSnapshot? _lastReadingRequest;
   String? _historyKey;
   late final AiChatScope _scope;
+  /// A reader/selection/knowledge history entry opened from the home AI page.
+  /// Follow-ups continue here without opening the book or exposing reader
+  /// tools; the entry keeps its original scope and history key on disk.
+  AiChatHistoryEntry? _detachedEntry;
 
   @override
   FutureOr<List<ChatMessage>> build(AiChatScope scope) async {
@@ -83,6 +88,8 @@ class AiChat extends _$AiChat {
     String Function(String)? responseFilter,
     CancelableLangchainRunner? requestRunner,
   }) async* {
+    final detached =
+        _scope == AiChatScope.library ? _detachedEntry : null;
     final sessionId = _ensureSessionId();
     final providers = widgetRef.read(aiProvidersProvider.notifier);
     final selectedProvider = serviceIdentifier == null
@@ -138,7 +145,9 @@ class AiChat extends _$AiChat {
       ChatMessage.humanText(message),
     ];
     final skillLabels = <int, String>{
-      for (final label in (entry?.skillLabels ?? <int, String>{}).entries)
+      for (final label
+          in (entry?.skillLabels ?? detached?.skillLabels ?? <int, String>{})
+              .entries)
         if (label.key < previousMessages.length) label.key: label.value,
     };
     final skillLabel =
@@ -193,6 +202,7 @@ class AiChat extends _$AiChat {
     if (followUp &&
         !knowledge &&
         saved.skillId == null &&
+        detached == null &&
         saved.bookId != widgetRef.read(currentReadingProvider).book?.id) {
       throw StateError('请回到这段对话对应的书籍后继续提问，或新建对话。');
     }
@@ -220,14 +230,21 @@ class AiChat extends _$AiChat {
           selectionContext: skillRequest?.selectionContext,
           webSearch: skillRequest?.webSearch ?? false);
     }
-    final homeRequest = skillRequest == null && _scope == AiChatScope.library
+    final homeRequest = skillRequest == null &&
+            _scope == AiChatScope.library &&
+            detached == null
         ? buildHomeAiRequest(
             conversation: messages,
             promptId: homePromptId,
           )
         : null;
     final List<ChatMessage> requestMessages;
-    if (skillRequest != null) {
+    if (detached != null) {
+      // Plain continuation of a stored reading chat: only the visible
+      // conversation is sent, with no live reader state, reader tools, or
+      // home tools. Skill prompts were replayed above but are not re-executed.
+      requestMessages = messages;
+    } else if (skillRequest != null) {
       requestMessages = skillRequest.messages;
     } else if (homeRequest != null) {
       requestMessages = homeRequest.messages;
@@ -245,48 +262,81 @@ class AiChat extends _$AiChat {
       return;
     }
     final reading = widgetRef.read(currentReadingProvider);
-    final readingRequest = _scope != AiChatScope.library
-        ? (isRegenerate
-            ? (_lastReadingRequest ?? entry?.readingRequest)
-            : ReadingRequestSnapshot(
-                skillId: skillPolicy?.id ?? (followUp ? saved.skillId : null),
-                bookId: knowledge ? null : reading.book?.id,
-                chapterHref: knowledge ? null : reading.chapterHref,
-                request: skillRequest ??
-                    ReadingSkillRequest(
-                        messages: requestMessages, useAgent: true),
-              ))
-        : null;
+    final originalRequest = _lastReadingRequest ?? entry?.readingRequest;
+    final ReadingRequestSnapshot? readingRequest;
+    if (detached != null) {
+      // Keep the original book/chapter identity. A skill follow-up refreshes
+      // the stored prompt with the continued conversation; a plain chat keeps
+      // its original snapshot untouched.
+      readingRequest = originalRequest != null &&
+              continuation != null &&
+              skillRequest != null
+          ? ReadingRequestSnapshot(
+              skillId: originalRequest.skillId,
+              bookId: originalRequest.bookId,
+              chapterHref: originalRequest.chapterHref,
+              request: skillRequest,
+            )
+          : originalRequest;
+    } else {
+      readingRequest = _scope != AiChatScope.library
+          ? (isRegenerate
+              ? originalRequest
+              : ReadingRequestSnapshot(
+                  skillId: skillPolicy?.id ?? (followUp ? saved.skillId : null),
+                  bookId: knowledge ? null : reading.book?.id,
+                  chapterHref: knowledge ? null : reading.chapterHref,
+                  request: skillRequest ??
+                      ReadingSkillRequest(
+                          messages: requestMessages, useAgent: true),
+                ))
+          : null;
+    }
 
     List<ChatMessage> updatedMessages = [
       ...messages,
       ChatMessage.ai(''),
     ];
 
-    final draftEntry = (entry ??
-            AiChatHistoryEntry(
-              id: sessionId,
-              scope: _scope.storageKey,
-              serviceId: serviceId,
-              model: model,
-              createdAt: entry?.createdAt ?? now,
-              updatedAt: now,
-              messages: List<ChatMessage>.from(updatedMessages),
-              completed: false,
-              homePromptId: homePromptId,
-            ))
-        .copyWith(
-      messages: List<ChatMessage>.from(updatedMessages),
-      updatedAt: now,
-      completed: false,
-      scope: _scope.storageKey,
-      serviceId: serviceId,
-      model: model,
-      homePromptId: homePromptId,
-      readingRequest: readingRequest,
-      skillLabels: skillLabels,
-      historyKey: key,
-    );
+    final AiChatHistoryEntry draftEntry;
+    if (detached != null) {
+      // Never rewrite the scope or history key of a reading conversation:
+      // the reader page must still find it under its original scope.
+      draftEntry = detached.copyWith(
+        messages: List<ChatMessage>.from(updatedMessages),
+        updatedAt: now,
+        completed: false,
+        serviceId: serviceId,
+        model: model,
+        readingRequest: readingRequest,
+        skillLabels: skillLabels,
+      );
+    } else {
+      draftEntry = (entry ??
+              AiChatHistoryEntry(
+                id: sessionId,
+                scope: _scope.storageKey,
+                serviceId: serviceId,
+                model: model,
+                createdAt: entry?.createdAt ?? now,
+                updatedAt: now,
+                messages: List<ChatMessage>.from(updatedMessages),
+                completed: false,
+                homePromptId: homePromptId,
+              ))
+          .copyWith(
+        messages: List<ChatMessage>.from(updatedMessages),
+        updatedAt: now,
+        completed: false,
+        scope: _scope.storageKey,
+        serviceId: serviceId,
+        model: model,
+        homePromptId: homePromptId,
+        readingRequest: readingRequest,
+        skillLabels: skillLabels,
+        historyKey: key,
+      );
+    }
 
     await historyNotifier.upsert(draftEntry);
     if (requestRunner?.isCancelled == true || _currentSessionId != sessionId) {
@@ -326,6 +376,7 @@ class AiChat extends _$AiChat {
             allowedToolIds: skillRequest?.allowedToolIds,
             ref: widgetRef,
             requestRunner: child,
+            purpose: AiCallPurpose.dictionary,
           );
         } finally {
           finished.complete();
@@ -335,7 +386,17 @@ class AiChat extends _$AiChat {
 
       final dictionaryInitial = requestMessages.last is HumanChatMessage &&
           requestMessages.last.contentAsString.startsWith('待解释词语：');
-      final responseStream = skillRequest?.webSearch == true
+      final responseStream = detached != null
+          ? aiGenerateStream(
+              requestMessages,
+              identifier: serviceId,
+              regenerate: isRegenerate,
+              useAgent: false,
+              allowedToolIds: const {},
+              ref: widgetRef,
+              requestRunner: requestRunner,
+            )
+          : skillRequest?.webSearch == true
           ? dictionaryWebLookup(
               messages: requestMessages,
               selectedText: skillRequest?.selectionText,
@@ -360,6 +421,7 @@ class AiChat extends _$AiChat {
                       homeRequest?.allowedToolIds,
                   ref: widgetRef,
                   requestRunner: requestRunner,
+                  purpose: AiCallPurpose.chat,
                 );
       await for (final chunk in coalesceSnapshots(responseStream)) {
         // A fresh selection may start while an old provider is still closing.
@@ -695,17 +757,27 @@ class AiChat extends _$AiChat {
     _currentSessionId = null;
     _lastReadingRequest = null;
     _historyKey = null;
+    _detachedEntry = null;
   }
 
   void loadHistoryEntry(AiChatHistoryEntry entry) {
+    _detachedEntry = null;
     _currentSessionId = entry.id;
     _lastReadingRequest = entry.readingRequest;
     _historyKey = entry.effectiveHistoryKey;
     state = AsyncData(List<ChatMessage>.from(entry.messages));
   }
 
+  /// Open a reading/selection/knowledge conversation on the home AI page for
+  /// read-only viewing and optional plain follow-ups without opening a book.
+  void loadDetachedHistoryEntry(AiChatHistoryEntry entry) {
+    loadHistoryEntry(entry);
+    _detachedEntry = entry;
+  }
+
   String? get currentSessionId => _currentSessionId;
   String? get currentHistoryKey => _historyKey;
+  bool get isDetachedHistory => _detachedEntry != null;
   String? get currentDictionarySelection =>
       dictionarySelectionFromRequest(_lastReadingRequest);
 

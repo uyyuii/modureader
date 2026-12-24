@@ -4,6 +4,7 @@ import 'package:anx_reader/l10n/modu_strings.dart';
 import 'package:anx_reader/enums/lang_list.dart';
 import 'package:anx_reader/main.dart';
 import 'package:anx_reader/service/ai/prompt_generate.dart';
+import 'package:anx_reader/service/ai/ai_call_purpose.dart';
 import 'package:anx_reader/service/ai/index.dart';
 import 'package:anx_reader/service/config/config_item.dart';
 import 'package:anx_reader/service/translate/index.dart';
@@ -100,6 +101,7 @@ class AiTranslateProvider extends TranslateServiceProvider {
         identifier: Prefs().translationAiService,
         regenerate: false,
         requestRunner: requestRunner,
+        purpose: AiCallPurpose.translation,
       )) {
         yield translationAnswer(result);
       }

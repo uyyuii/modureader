@@ -8,6 +8,7 @@ import 'package:anx_reader/models/theme_preset.dart';
 import 'package:anx_reader/models/tts_role_config.dart';
 import 'dart:core';
 import 'package:anx_reader/service/ocr/ocr_models.dart';
+import 'package:anx_reader/service/bangumi/bangumi_secure_store.dart';
 import 'package:anx_reader/service/sync/reading_sync_scheduler.dart';
 
 import 'package:anx_reader/enums/ai_prompts.dart';
@@ -71,6 +72,16 @@ const String _prefsBackupEntryValueKey = 'value';
 
 const Set<String> _prefsImportSkipKeys = {
   appIconChoiceKey,
+  'privateLibrary_v1',
+  'iCloudReadingSync',
+  'iCloudLibrarySelected',
+  'iCloudLibraryAccount',
+  'bookFiles.icloud',
+  'bookFiles.webdav',
+  'bookFiles.s3',
+  'progressOnly.icloud',
+  'progressOnly.webdav',
+  'progressOnly.s3',
   'lastAppVersion',
   'translationUsageDevice',
   'translationUsageCounters',
@@ -105,6 +116,15 @@ const Set<String> _prefsImportSkipKeys = {
   'bangumiEnabled',
   // Personal access token: never imported, exported or synced.
   'bangumiAccessToken',
+  // OAuth application settings and tokens are device-local as well.
+  'bangumiOAuthClientId',
+  'bangumiOAuthClientSecret',
+  'bangumiOAuthRedirect',
+  'bangumiOAuthAccessToken',
+  'bangumiOAuthRefreshToken',
+  'bangumiOAuthExpiresAt',
+  'bangumiOAuthUser',
+  'bangumiOAuthPendingState',
   // User-supplied relay endpoints stay device-local; importing them could
   // silently route credentials to a server this device never confirmed.
   'bangumiApiBase',
@@ -120,6 +140,16 @@ const Set<String> _prefsImportSkipKeys = {
 
 const Set<String> _prefsExportSkipKeys = {
   appIconChoiceKey,
+  'privateLibrary_v1',
+  'iCloudReadingSync',
+  'iCloudLibrarySelected',
+  'iCloudLibraryAccount',
+  'bookFiles.icloud',
+  'bookFiles.webdav',
+  'bookFiles.s3',
+  'progressOnly.icloud',
+  'progressOnly.webdav',
+  'progressOnly.s3',
   'lastAppVersion',
   'translationUsageDevice',
   'translationUsageCounters',
@@ -149,6 +179,14 @@ const Set<String> _prefsExportSkipKeys = {
   'readerPopupOutputStyle',
   'bangumiEnabled',
   'bangumiAccessToken',
+  'bangumiOAuthClientId',
+  'bangumiOAuthClientSecret',
+  'bangumiOAuthRedirect',
+  'bangumiOAuthAccessToken',
+  'bangumiOAuthRefreshToken',
+  'bangumiOAuthExpiresAt',
+  'bangumiOAuthUser',
+  'bangumiOAuthPendingState',
   'bangumiApiBase',
   'bangumiNextBase',
   'bangumiCoverBase',
@@ -172,17 +210,25 @@ class Prefs extends ChangeNotifier {
 
   /// Optional personal access token for reading the user's own Bangumi
   /// collection. Empty means not configured. Never sent to sidecar sync.
-  String get bangumiAccessToken =>
-      (prefs.getString('bangumiAccessToken') ?? '').trim();
+  /// The token is kept in the platform secure store when available and only
+  /// falls back to local app preferences where the secure store is missing.
+  static const bangumiAccessTokenKey = 'bangumiAccessToken';
+  String _bangumiAccessToken = '';
+  String get bangumiAccessToken => _bangumiAccessToken;
+
+  Future<void> _saveBangumiSecret(String key, String value) async {
+    final secure = BangumiSecureStore.enabled;
+    if (secure) await BangumiSecureStore.save(key, value);
+    final saved = secure || value.isEmpty
+        ? await prefs.remove(key)
+        : await prefs.setString(key, value);
+    if (!saved) throw StateError('Could not update the Bangumi credential');
+  }
 
   Future<void> saveBangumiAccessToken(String? token) async {
     final value = (token ?? '').trim();
-    final saved = value.isEmpty
-        ? await prefs.remove('bangumiAccessToken')
-        : await prefs.setString('bangumiAccessToken', value);
-    if (!saved) {
-      throw StateError('Could not save Bangumi access token');
-    }
+    await _saveBangumiSecret(bangumiAccessTokenKey, value);
+    _bangumiAccessToken = value;
     notifyListeners();
   }
 
@@ -209,8 +255,101 @@ class Prefs extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// This fork has no book-file sync switch; imported files stay local.
-  bool get readingDataOnly => false;
+  /// Device-local OAuth application settings for Bangumi. The client secret
+  /// is stored in the platform secure store when available; nothing here is
+  /// exported, imported or synced.
+  static const bangumiOAuthClientIdKey = 'bangumiOAuthClientId';
+  static const bangumiOAuthClientSecretKey = 'bangumiOAuthClientSecret';
+  static const bangumiOAuthRedirectKey = 'bangumiOAuthRedirect';
+  static const bangumiOAuthAccessKey = 'bangumiOAuthAccessToken';
+  static const bangumiOAuthRefreshKey = 'bangumiOAuthRefreshToken';
+  static const bangumiOAuthExpiresKey = 'bangumiOAuthExpiresAt';
+  static const bangumiOAuthUserKey = 'bangumiOAuthUser';
+  static const bangumiOAuthPendingStateKey = 'bangumiOAuthPendingState';
+  String _bangumiOAuthSecret = '';
+  String _bangumiOAuthAccess = '';
+  String _bangumiOAuthRefresh = '';
+  String get bangumiOAuthClientId =>
+      (prefs.getString(bangumiOAuthClientIdKey) ?? '').trim();
+  String get bangumiOAuthClientSecret => _bangumiOAuthSecret;
+  String get bangumiOAuthRedirect =>
+      (prefs.getString(bangumiOAuthRedirectKey) ?? '').trim();
+  String get bangumiOAuthAccessToken => _bangumiOAuthAccess;
+  String get bangumiOAuthRefreshToken => _bangumiOAuthRefresh;
+  int get bangumiOAuthExpiresAt => prefs.getInt(bangumiOAuthExpiresKey) ?? 0;
+  String get bangumiOAuthUser =>
+      (prefs.getString(bangumiOAuthUserKey) ?? '').trim();
+
+  /// The state of an in-flight authorization. It is kept across restarts so a
+  /// cold-started mobile deep link can still be verified against it.
+  String get bangumiOAuthPendingState {
+    final stored = prefs.getString(bangumiOAuthPendingStateKey) ?? '';
+    final split = stored.indexOf(':');
+    if (split <= 0) return '';
+    final expires = int.tryParse(stored.substring(0, split)) ?? 0;
+    if (DateTime.now().millisecondsSinceEpoch >= expires) return '';
+    return stored.substring(split + 1);
+  }
+
+  Future<void> saveBangumiOAuthPendingState(String state) async {
+    final value = state.trim();
+    final expires = DateTime.now().add(const Duration(minutes: 5));
+    final ok = value.isEmpty
+        ? await prefs.remove(bangumiOAuthPendingStateKey)
+        : await prefs.setString(bangumiOAuthPendingStateKey,
+            '${expires.millisecondsSinceEpoch}:$value');
+    if (!ok) throw StateError('Could not save the pending OAuth state');
+    notifyListeners();
+  }
+
+  Future<void> saveBangumiOAuthConfig(
+      {String? clientId, String? clientSecret, String? redirect}) async {
+    final id = (clientId ?? '').trim();
+    final secret = (clientSecret ?? '').trim();
+    final uri = (redirect ?? '').trim();
+    final okId = id.isEmpty
+        ? await prefs.remove(bangumiOAuthClientIdKey)
+        : await prefs.setString(bangumiOAuthClientIdKey, id);
+    final okUri = uri.isEmpty
+        ? await prefs.remove(bangumiOAuthRedirectKey)
+        : await prefs.setString(bangumiOAuthRedirectKey, uri);
+    await _saveBangumiSecret(bangumiOAuthClientSecretKey, secret);
+    if (!okId || !okUri) {
+      throw StateError('Could not save Bangumi OAuth settings');
+    }
+    _bangumiOAuthSecret = secret;
+    notifyListeners();
+  }
+
+  Future<void> saveBangumiOAuthTokens(
+      {required String accessToken,
+      String? refreshToken,
+      required int expiresAt,
+      required String user}) async {
+    final access = accessToken.trim();
+    final refresh = (refreshToken ?? '').trim();
+    await _saveBangumiSecret(bangumiOAuthAccessKey, access);
+    await _saveBangumiSecret(bangumiOAuthRefreshKey, refresh);
+    final okExpires = expiresAt > 0
+        ? await prefs.setInt(bangumiOAuthExpiresKey, expiresAt)
+        : await prefs.remove(bangumiOAuthExpiresKey);
+    final okUser = user.trim().isEmpty
+        ? await prefs.remove(bangumiOAuthUserKey)
+        : await prefs.setString(bangumiOAuthUserKey, user.trim());
+    if (!okExpires || !okUser) {
+      throw StateError('Could not save Bangumi OAuth tokens');
+    }
+    _bangumiOAuthAccess = access;
+    _bangumiOAuthRefresh = refresh;
+    notifyListeners();
+  }
+
+  /// The active write credential: OAuth access token when signed in, else PAT.
+  String get bangumiWriteToken => bangumiOAuthAccessToken.isNotEmpty
+      ? bangumiOAuthAccessToken
+      : bangumiAccessToken;
+  bool get bangumiSignedIn => bangumiOAuthAccessToken.isNotEmpty;
+
 
   bool get wereadEnabled => prefs.getBool('wereadEnabled') ?? false;
   String get wereadApiKey => prefs.getString('wereadApiKey') ?? '';
@@ -451,6 +590,27 @@ class Prefs extends ChangeNotifier {
 
   Future<void> initPrefs() async {
     prefs = await SharedPreferences.getInstance();
+    // Load the Bangumi credential from the secure store first; values stored
+    // by older builds in plain preferences are still honored as a fallback.
+    final secureToken = await BangumiSecureStore.read(bangumiAccessTokenKey);
+    _bangumiAccessToken = (secureToken ?? '').trim().isNotEmpty
+        ? secureToken!.trim()
+        : (prefs.getString('bangumiAccessToken') ?? '').trim();
+    final secureSecret =
+        await BangumiSecureStore.read(bangumiOAuthClientSecretKey);
+    _bangumiOAuthSecret = (secureSecret ?? '').trim().isNotEmpty
+        ? secureSecret!.trim()
+        : (prefs.getString(bangumiOAuthClientSecretKey) ?? '').trim();
+    final secureOAuthAccess =
+        await BangumiSecureStore.read(bangumiOAuthAccessKey);
+    _bangumiOAuthAccess = (secureOAuthAccess ?? '').trim().isNotEmpty
+        ? secureOAuthAccess!.trim()
+        : (prefs.getString(bangumiOAuthAccessKey) ?? '').trim();
+    final secureOAuthRefresh =
+        await BangumiSecureStore.read(bangumiOAuthRefreshKey);
+    _bangumiOAuthRefresh = (secureOAuthRefresh ?? '').trim().isNotEmpty
+        ? secureOAuthRefresh!.trim()
+        : (prefs.getString(bangumiOAuthRefreshKey) ?? '').trim();
     _readyForReads = true;
     _initialized = true;
     // Remove only the retired toggle, never local indexes or remote files.
@@ -904,6 +1064,48 @@ class Prefs extends ChangeNotifier {
   // }
 
   // Sync protocol selection
+  String get _syncBackend => syncProtocol ?? 'webdav';
+  String get _bookFilesKey => 'bookFiles.$_syncBackend';
+  bool get progressOnly => prefs.getBool('progressOnly.$_syncBackend') ?? false;
+  Future<bool> setProgressOnly(bool enabled) =>
+      prefs.setBool('progressOnly.$_syncBackend', enabled);
+  bool get syncBookFilesEnabled {
+    if (progressOnly) return false;
+    final key = _bookFilesKey;
+    final stored = prefs.get(key);
+    return stored is bool ? stored : (prefs.getBool('syncBookFiles') ?? true);
+  }
+
+  Future<bool> setSyncBookFiles(bool enabled) async {
+    final saved = await prefs.setBool(_bookFilesKey, enabled);
+    notifyListeners();
+    return saved;
+  }
+
+  SyncScope get syncScope => progressOnly
+      ? SyncScope.lightweight
+      : syncBookFilesEnabled
+          ? SyncScope.full
+          : SyncScope.reading;
+
+  // Retain each service's existing keys so upgrades need no migration.
+  Future<void> setSyncScope(SyncScope scope) async {
+    await Future.wait([
+      if (scope != SyncScope.lightweight)
+        setSyncBookFiles(scope == SyncScope.full),
+      setProgressOnly(scope == SyncScope.lightweight),
+    ]);
+  }
+
+  bool get readingDataOnly => !syncBookFilesEnabled;
+  bool get syncsBookFiles => webdavStatus && syncBookFilesEnabled;
+
+  /// Backward-compatible alias for older call sites.
+  bool get syncBookFiles => syncBookFilesEnabled;
+  set syncBookFiles(bool value) {
+    setSyncBookFiles(value);
+  }
+
   String? get syncProtocol {
     return prefs.getString('syncProtocol');
   }
@@ -939,19 +1141,6 @@ class Prefs extends ChangeNotifier {
 
   bool get webdavStatus {
     return prefs.getBool('webdavStatus') ?? false;
-  }
-
-  /// When true (the default, preserving existing behaviour) cloud sync also
-  /// transfers the book files themselves. Turning it off keeps a metadata-only
-  /// sync: shelf layout, folder paths/counts, cover files, reading progress,
-  /// notes and reading history still sync through the record-level container.
-  bool get syncBookFiles {
-    return prefs.getBool('syncBookFiles') ?? true;
-  }
-
-  set syncBookFiles(bool value) {
-    prefs.setBool('syncBookFiles', value);
-    notifyListeners();
   }
 
   void saveClearLogWhenStart(bool status) {
@@ -1451,7 +1640,7 @@ class Prefs extends ChangeNotifier {
   }
 
   int get eInkRefreshPages =>
-      (prefs.getInt('eInkRefreshPages') ?? 0).clamp(0, 100);
+      (prefs.getInt('eInkRefreshPages') ?? 10).clamp(0, 100);
 
   Future<void> setEInkRefreshPages(int value) async {
     if (!await prefs.setInt('eInkRefreshPages', value.clamp(0, 100))) {
@@ -1909,6 +2098,49 @@ class Prefs extends ChangeNotifier {
   set aiContextTurns(int value) {
     prefs.setInt('aiContextTurns', value.clamp(2, 30));
     notifyListeners();
+  }
+
+  bool get aiBudgetEnabled => prefs.getBool('aiBudgetEnabled') ?? false;
+
+  set aiBudgetEnabled(bool value) {
+    prefs.setBool('aiBudgetEnabled', value);
+    notifyListeners();
+  }
+
+  String get aiBudgetCurrency =>
+      (prefs.getString('aiBudgetCurrency') ?? 'CNY').toUpperCase();
+
+  set aiBudgetCurrency(String value) {
+    prefs.setString('aiBudgetCurrency', value.toUpperCase());
+    notifyListeners();
+  }
+
+  double get aiBudgetAmount => prefs.getDouble('aiBudgetAmount') ?? 0;
+
+  set aiBudgetAmount(double value) {
+    prefs.setDouble('aiBudgetAmount', value.isFinite && value > 0 ? value : 0);
+    notifyListeners();
+  }
+
+  int get aiBudgetWarnPercent => prefs.getInt('aiBudgetWarnPercent') ?? 80;
+
+  set aiBudgetWarnPercent(int value) {
+    prefs.setInt('aiBudgetWarnPercent', value.clamp(1, 100));
+    notifyListeners();
+  }
+
+  bool get aiBudgetEnforce => prefs.getBool('aiBudgetEnforce') ?? true;
+
+  set aiBudgetEnforce(bool value) {
+    prefs.setBool('aiBudgetEnforce', value);
+    notifyListeners();
+  }
+
+  String get aiBudgetWarnedMonth =>
+      prefs.getString('aiBudgetWarnedMonth') ?? '';
+
+  set aiBudgetWarnedMonth(String value) {
+    prefs.setString('aiBudgetWarnedMonth', value);
   }
 
   bool get vectorModelEnabled => prefs.getBool('vectorModelEnabled') ?? true;
@@ -2788,7 +3020,7 @@ class Prefs extends ChangeNotifier {
   }
 
   int get readingSyncMinutes {
-    final value = prefs.getInt('readingSyncMinutes') ?? 5;
+    final value = prefs.getInt('readingSyncMinutes') ?? (progressOnly ? 15 : 5);
     return readingSyncIntervals.contains(value) ? value : 5;
   }
 

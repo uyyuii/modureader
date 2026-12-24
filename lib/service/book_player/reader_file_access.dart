@@ -34,6 +34,11 @@ class ReaderFileAccess {
     }
   }
 
+  void revokeFile(File file) {
+    final path = file.absolute.path;
+    _files.removeWhere((_, entry) => entry.$1 == path);
+  }
+
   void revoke(String token) => _files.remove(token);
 
   static File? within(Directory directory, String relative) {

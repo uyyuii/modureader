@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'package:anx_reader/models/import_file_check.dart';
+import 'package:anx_reader/utils/log/common.dart';
 
 import 'package:anx_reader/service/book_formats.dart';
 import 'package:flutter/services.dart';
@@ -77,8 +79,17 @@ Future<List<File>> stageBookImportFiles(
     for (var i = 0; i < entries.length; i++) {
       final item = entries[i];
       final folder = await Directory(p.join(session.path, '$i')).create();
-      files.add(
-          await File(item.id).copy(p.join(folder.path, p.basename(item.name))));
+      final watch = Stopwatch()..start();
+      final source = File(item.id);
+      final before = await source.stat();
+      final staged =
+          await source.copy(p.join(folder.path, p.basename(item.name)));
+      if (!ImportFileCheck.unchanged(before, await source.stat()) ||
+          await staged.length() != before.size) {
+        throw const FileSystemException('复制期间原书已更改，请重新选择');
+      }
+      files.add(staged);
+      AnxLog.info('Import staging copy: ${watch.elapsedMilliseconds} ms');
     }
     return files;
   } catch (_) {

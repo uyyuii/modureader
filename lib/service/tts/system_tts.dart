@@ -3,12 +3,18 @@ import 'package:anx_reader/page/reading_page.dart';
 import 'package:anx_reader/utils/platform_utils.dart';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/models/tts_role_config.dart';
+import 'package:anx_reader/service/ai/langchain_runner.dart';
 import 'package:anx_reader/service/tts/base_tts.dart';
+import 'package:anx_reader/service/tts/ai_role_preprocess.dart';
+import 'package:anx_reader/service/tts/models/tts_sentence.dart';
 import 'package:anx_reader/service/tts/models/tts_voice.dart';
 import 'package:anx_reader/service/tts/system_voice_identity.dart';
 import 'package:anx_reader/service/tts/system_tts_support.dart';
+import 'package:anx_reader/service/tts/tts_role_plan.dart';
 import 'package:anx_reader/utils/log/common.dart';
-import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show kIsWeb, visibleForTesting, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -43,7 +49,21 @@ class SystemTts extends BaseTts {
 
   final FlutterTts flutterTts = FlutterTts();
 
+  /// Test seam: replaces the AI role lookup for upcoming passages.
+  @visibleForTesting
+  Future<Map<String, TtsSpeakerRole>?> Function(
+      TtsRoleConfig config, String paragraph)? aiRoleOverride;
+
+  static const double _minRate = 0.1;
+  static const double _maxRate = 4.0;
+
   String? _currentVoiceText;
+  CancelableLangchainRunner? _roleRequest;
+  String? _aiChapterKey;
+  final Map<String, TtsSpeakerRole> _aiRoles = {};
+  final List<String> _aiContext = [];
+
+  bool _hasExplicitVoice = false;
   int _generation = 0;
   Future<void>? _running;
   Future<dynamic>? _pendingAdvance;
@@ -139,7 +159,12 @@ class SystemTts extends BaseTts {
 
   /// Android's plugin reports native onError separately without resolving the
   /// pending awaitSpeakCompletion result. Race that event, not speech duration.
-  Future<dynamic> _speakNative(String text) async {
+  ///
+  /// [progressText] is the reader passage this utterance belongs to. A role
+  /// split speaks several sub-runs of one passage; the reader cursor/highlight
+  /// still points at the whole passage, so progress offsets are rebased onto it.
+  Future<dynamic> _speakNative(String text,
+      {String? progressText, int progressOffset = 0}) async {
     final signal = Completer<dynamic>();
     final finishBuffering = beginBuffering();
     final watch = Stopwatch()..start();
@@ -173,17 +198,18 @@ class SystemTts extends BaseTts {
     });
     var lastProgressMs = -500;
     flutterTts.setProgressHandler((spoken, start, end, word) {
+      final paragraph = progressText ?? text;
       if (pageSource != null ||
           !live ||
           !isPlaying ||
           spoken != text ||
-          text != _currentVoiceText ||
+          paragraph != _currentVoiceText ||
           watch.elapsedMilliseconds - lastProgressMs < 500) {
         return;
       }
       lastProgressMs = watch.elapsedMilliseconds;
       unawaited(epubPlayerKey.currentState
-          ?.ttsFollowProgress(text: text, offset: start));
+          ?.ttsFollowProgress(text: paragraph, offset: progressOffset + start));
     });
     flutterTts.setErrorHandler((message) {
       if (!live || signal.isCompleted) return;
@@ -223,33 +249,72 @@ class SystemTts extends BaseTts {
     }
   }
 
-  /// Apply the voice by shortName
-  Future<void> _applyVoice(String? voiceShortName) async {
-    if (voiceShortName == null || voiceShortName.isEmpty) {
-      return;
-    }
-
+  Future<List> _installedVoices() async {
     try {
-      // Get all voices to find the matching one
       final voices = await flutterTts.getVoices;
-      if (voices is List) {
-        final map = findSystemVoice(voices, voiceShortName);
-        if (map != null) {
-          // flutter_tts setVoice expects a Map with 'name' and 'locale'
-          await flutterTts.setVoice({
-            'name': map['name'],
-            'locale': map['locale'],
-          });
-          if (Prefs().getTtsVoiceModel('system') == voiceShortName &&
-              voiceShortName != systemVoiceId(map)) {
-            Prefs().setTtsVoiceModel('system', systemVoiceId(map));
+      if (voices is List) return voices;
+    } catch (_) {
+      // A transient lookup failure should not interrupt narration.
+    }
+    return const [];
+  }
+
+  Future<bool> _applyVoice(String id, List voices) async {
+    if (id.isEmpty) return false;
+    final voice = findSystemVoice(voices, id);
+    if (voice == null) return false;
+    try {
+      final selected = await flutterTts.setVoice({
+        'name': voice['name'],
+        'locale': voice['locale'],
+      });
+      if (selected == 0) return false;
+      _hasExplicitVoice = true;
+      final canonical = systemVoiceId(voice);
+      if (id != canonical && Prefs().getTtsVoiceModel('system') == id) {
+        Prefs().setTtsVoiceModel('system', canonical);
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _applyRunVoice(
+      String voice, String selected, List voices) async {
+    if (await _applyVoice(voice, voices)) return;
+    if (selected != voice && await _applyVoice(selected, voices)) return;
+    if (!_hasExplicitVoice) return;
+
+    // Both Apple plugins remember the last voice's language. setLanguage
+    // resets both fields, whereas iOS clearVoice only clears the voice.
+    if (defaultTargetPlatform == TargetPlatform.iOS ||
+        defaultTargetPlatform == TargetPlatform.macOS) {
+      final locale = WidgetsBinding.instance.platformDispatcher.locale;
+      final language = locale.languageCode;
+      final region = locale.countryCode;
+      for (final tag in [if (region != null) '$language-$region', language]) {
+        try {
+          if (await flutterTts.setLanguage(tag) == 1) {
+            _hasExplicitVoice = false;
+            return;
           }
-          return;
+        } catch (_) {
+          // The installed language may only match the shorter tag.
         }
       }
-    } catch (e) {
-      // Fallback: try to set voice directly (some platforms support this)
-      // Ignore errors if voice not found
+    }
+    try {
+      if (await flutterTts.clearVoice() == 1) _hasExplicitVoice = false;
+    } catch (_) {
+      // Keep speaking if this platform cannot restore its default voice.
+    }
+  }
+
+  void _cancelRoleRequest() {
+    final request = _roleRequest;
+    if (request != null) {
+      unawaited(request.cancel().catchError((Object _) {}));
     }
   }
 
@@ -263,7 +328,8 @@ class SystemTts extends BaseTts {
     await flutterTts.setVolume(volume);
     await flutterTts.setSpeechRate(rate ?? this.rate);
     await flutterTts.setPitch(pitch);
-    await _applyVoice(voiceShortName);
+    await _applyRunVoice(voiceShortName, '',
+        voiceShortName.isEmpty ? const [] : await _installedVoices());
     await setAwaitOptions();
     await _speakNative(content);
   }
@@ -294,14 +360,29 @@ class SystemTts extends BaseTts {
       if (!active()) return;
       _currentVoiceText = initial as String?;
       while (active() && (_currentVoiceText?.trim().isNotEmpty ?? false)) {
-        await flutterTts.setVolume(volume);
-        await flutterTts.setSpeechRate(rate);
-        await flutterTts.setPitch(pitch);
-        await _applyVoice(Prefs().getTtsVoiceModel('system'));
+        final paragraph = _currentVoiceText!;
+        final runs = await _planRuns(paragraph, generation);
         if (!active()) return;
-        final result = await _speakNative(_currentVoiceText!);
-        if (!active()) return;
-        if (result == 0) throw StateError('System speech failed');
+        // Query once per passage, so a newly installed voice is picked up
+        // without repeating a platform round trip at every quote.
+        final selected = Prefs().getTtsVoiceModel('system');
+        final voices = selected.isNotEmpty ||
+                runs.any((run) => run.voice?.isNotEmpty == true)
+            ? await _installedVoices()
+            : const [];
+        var searchFrom = 0;
+        for (final run in runs) {
+          if (!active()) return;
+          final found = paragraph.indexOf(run.text, searchFrom);
+          final runOffset = found >= 0 ? found : searchFrom;
+          if (found >= 0) searchFrom = found + run.text.length;
+          await _applyRunSettings(run, selected, voices);
+          if (!active()) return;
+          final result = await _speakNative(run.text,
+              progressText: paragraph, progressOffset: runOffset);
+          if (!active()) return;
+          if (result == 0) throw StateError('System speech failed');
+        }
         if (!continuous) return;
         final advancing =
             waitForSpeechInput<dynamic>(() => getNextTextFunction());
@@ -329,11 +410,135 @@ class SystemTts extends BaseTts {
     }
   }
 
+  /// Applies the per-role voice and effective speed right before one utterance.
+  Future<void> _applyRunSettings(
+      TtsSentence run, String selected, List voices) async {
+    final config = roleConfig;
+    var effectiveRate = rate;
+    if (config.enabled && run.role != null) {
+      effectiveRate = (rate * config.rateFor(run.role!))
+          .clamp(_minRate, _maxRate)
+          .toDouble();
+    }
+    await flutterTts.setVolume(volume);
+    await flutterTts.setSpeechRate(effectiveRate);
+    await flutterTts.setPitch(pitch);
+    await _applyRunVoice((run.voice ?? '').trim(), selected, voices);
+  }
+
+  /// Splits one reader passage into narration/dialogue runs for this backend.
+  /// A disabled configuration returns the untouched single-voice utterance.
+  Future<List<TtsSentence>> _planRuns(String paragraph, int generation) async {
+    final config = roleConfig;
+    final sentence = TtsSentence(text: paragraph);
+    if (!config.enabled) return [sentence];
+    final plan = TtsRolePlan(
+      config: config,
+      fallbackVoice: Prefs().getTtsVoiceModel('system'),
+    );
+    if (!plan.active) return plan.expand(sentence);
+    Map<String, TtsSpeakerRole>? aiRoles;
+    if (config.aiPreprocess) {
+      aiRoles = await _aiRolesFor(config, paragraph, generation);
+      if (generation != _generation) return const [];
+    }
+    return plan.expand(sentence, aiRoles: aiRoles);
+  }
+
+  /// Optional AI pre-pass for the text about to be spoken. Labels are cached
+  /// across the upcoming batch; any failure returns null so the quote-stack
+  /// splitter takes over for that passage.
+  Future<Map<String, TtsSpeakerRole>?> _aiRolesFor(
+      TtsRoleConfig config, String paragraph, int generation) async {
+    final override = aiRoleOverride;
+    if (override != null) {
+      try {
+        return await override(config, paragraph);
+      } catch (_) {
+        return null;
+      }
+    }
+    if (pageSource != null) return null;
+    final reader = epubPlayerKey.currentState;
+    if (reader == null || !reader.mounted) return null;
+    final chapterKey = '${reader.book.id}|${reader.chapterHref}';
+    if (_aiChapterKey != chapterKey) {
+      _aiChapterKey = chapterKey;
+      _aiRoles.clear();
+      _aiContext.clear();
+    }
+    if (_aiRolesCover(paragraph)) return _aiRoles;
+    final request = CancelableLangchainRunner();
+    _roleRequest = request;
+    try {
+      final collected =
+          await reader.ttsCollectDetails(count: 6, includeCurrent: true);
+      if (generation != _generation || request.isCancelled) return null;
+      final collectedTexts = collected
+          .map((sentence) => sentence.text)
+          .where((text) => text.trim().isNotEmpty)
+          .toList(growable: false);
+      final normalized = AiRolePreprocessor.normalize(paragraph);
+      final hasParagraph = collectedTexts
+          .any((text) => AiRolePreprocessor.normalize(text) == normalized);
+      final joined = [
+        ..._aiContext,
+        if (!hasParagraph) paragraph,
+        ...collectedTexts,
+      ].join('\n');
+      final roles = await AiRolePreprocessor(
+        maxChunkCharacters: config.aiPreprocessMaxChars,
+        preprocessProviderEnabled: config.aiPreprocessProviderEnabled,
+        preprocessProviderId: config.aiPreprocessProviderId,
+      )
+          .preprocess(
+        bookKey: reader.book.id.toString(),
+        chapterKey: reader.chapterHref,
+        chapterText: joined,
+        request: request,
+      )
+          .timeout(const Duration(seconds: 15), onTimeout: () {
+        unawaited(request.cancel().catchError((Object _) {}));
+        return null;
+      });
+      if (generation != _generation || request.isCancelled) return null;
+      if (roles != null) {
+        // Replace the labels with this freshly labelled window. Keeping very
+        // old labels around could answer a repeated sentence from a previous
+        // batch with the role it had in an unrelated context.
+        _aiRoles
+          ..clear()
+          ..addAll(roles);
+        _aiContext
+          ..clear()
+          ..addAll(AiRolePreprocessor.splitSentences(joined)
+              .reversed
+              .take(AiRolePreprocessor.overlapSentences)
+              .toList()
+              .reversed);
+      }
+      return _aiRolesCover(paragraph) ? _aiRoles : null;
+    } catch (error) {
+      AnxLog.warning('AI role preprocessing failed: ${error.runtimeType}');
+      return null;
+    } finally {
+      if (identical(_roleRequest, request)) _roleRequest = null;
+    }
+  }
+
+  bool _aiRolesCover(String paragraph) {
+    final fragments = AiRolePreprocessor.splitSentences(paragraph);
+    if (fragments.isEmpty) return false;
+    return fragments.every((fragment) =>
+        _aiRoles.containsKey(AiRolePreprocessor.normalize(fragment)));
+  }
+
   @override
   Future<dynamic> stop({bool forNavigation = false}) async {
     pageSource?.cancelAdvance();
     clearBuffering();
     ++_generation;
+    _cancelRoleRequest();
     _cancelNativeSpeech?.call();
     _running = null;
     _pendingAdvance = null;
@@ -348,6 +553,7 @@ class SystemTts extends BaseTts {
   Future<void> pause() async {
     _resumeAfterAdvance = _pendingAdvance;
     ++_generation;
+    _cancelRoleRequest();
     _cancelNativeSpeech?.call();
     _running = null;
     updateTtsState(TtsStateEnum.paused);

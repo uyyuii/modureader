@@ -5,6 +5,7 @@ import 'package:anx_reader/main.dart';
 import 'package:anx_reader/utils/platform_utils.dart';
 import 'package:anx_reader/utils/save_file_to_download.dart';
 import 'package:anx_reader/utils/log/common.dart';
+import 'package:anx_reader/utils/image_content_type.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
@@ -127,8 +128,11 @@ class SaveImg {
       }
       return false;
     }
-    final type = switch (extension.toLowerCase()) {
-      'pjpeg' => 'jpeg',
+    // Android rejects .octet-stream even when the original JPEG displays fine.
+    final detected = imageContentType(img);
+    final type =
+        switch ((detected ?? extension).toLowerCase().split('/').last) {
+      'jpeg' || 'pjpeg' => 'jpg',
       'x-png' => 'png',
       'svg+xml' => 'svg',
       'x-icon' || 'vnd.microsoft.icon' => 'ico',

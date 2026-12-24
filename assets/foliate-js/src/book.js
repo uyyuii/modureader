@@ -1,4 +1,5 @@
 import { chapterTextWindow, characterOffsetOf } from './character-offset.js'
+import { chapterCounter } from './chapter-word-count.js'
 
 console.log('AnxUA', navigator.userAgent)
 
@@ -367,7 +368,7 @@ const loadBook = async file => {
   if (typeof file === 'string') {
     isPdf = true
     const { makePDF } = await import('./pdf.js')
-    book = await makePDF(file, { metadataOnly: importing, readerPlatform: style?.readerPlatform })
+    book = await makePDF(file, { metadataOnly: importing, readerPlatform: style?.readerPlatform, compact: style?.inkLite === true })
   }
   else if (file.isDirectory) {
     const loader = await makeDirectoryLoader(file)
@@ -566,7 +567,8 @@ const getCSS = ({ fontSize,
     }
 
     a:link {
-        color:rgb(167, 96, 52) !important;
+        color: ${eInkMode === true ? '#000' : 'rgb(167, 96, 52)'} !important;
+        ${eInkMode === true ? 'text-decoration: underline solid black !important;' : ''}
     }
     
     img[data-modu-inline-image] {
@@ -940,9 +942,9 @@ const replaceFootnote = (view, sourceFontSize) => {
     html { font-size: ${noteSizePx}px !important; }
   `
   renderer.setStyles(css + footnoteLayoutCSS)
-  // set background color of dialog
-  // if #rrggbbaa, replace aa to ee
-  footnoteDialog.style.backgroundColor = style.backgroundColor.slice(0, 7) + '33'
+  footnoteDialog.classList.toggle('eink', style.eInkMode === true)
+  footnoteDialog.style.backgroundColor = style.eInkMode === true
+    ? '#fff' : style.backgroundColor.slice(0, 7) + '33'
 }
 
 class Reader {
@@ -971,7 +973,7 @@ class Reader {
     this.#footnoteHandler.addEventListener('render', e => {
       const { doc, sourceFontSize, sourceElement } = e.detail
       applyFootnoteTypography(doc, sourceFontSize > 0
-        ? sourceFontSize : footnoteFontSize(style.fontSize) * 16 / .8)
+        ? sourceFontSize : footnoteFontSize(style.fontSize) * 16 / .8, style.eInkMode === true)
       footnoteSizing?.destroy()
       footnoteSizing = attachFootnoteSizing(footnoteDialog, doc, {
         desktop: style.desktopPageInput === true,
@@ -984,6 +986,7 @@ class Reader {
     this.view = await getView(file, cfi)
 
     if (importing) return
+    this.view.disableSpeechHighlight = style?.inkLite === true
 
     this.view.addEventListener('chapter-state', ({ detail }) => {
       void callFlutter('onReaderChapterState', detail).catch(() => {})
@@ -1863,7 +1866,8 @@ const setStyle = (oldStyle) => {
     }
   }
   const paintKeys = ['backgroundColor', 'fontColor', 'readingNightMode',
-    'backgroundImage', 'bgimgBlur', 'bgimgOpacity', 'bgimgFit', 'verticalPageChrome']
+    'backgroundImage', 'bgimgBlur', 'bgimgOpacity', 'bgimgFit', 'verticalPageChrome',
+    'pageCurl']
   const paintOnly = !!oldStyle && Object.keys(style).every(key =>
     style[key] === oldStyle[key] || paintKeys.includes(key))
   const previousCfi = reader.view.lastLocation?.cfi
@@ -1893,8 +1897,15 @@ const setStyle = (oldStyle) => {
   // intermediate frames. Do not overwrite the user's saved page-turn style.
   if (style.eInkMode === true && style.eInkDisableAnimations !== false) turn.animated = false
 
+  const renderer = reader.view.renderer
+  const pageCurl = style.pageCurl === true && style.pageTurnStyle === 'slide' && turn.animated &&
+    !isPdf && !reader.view.isFixedLayout
+  renderer.toggleAttribute?.('page-curl', pageCurl)
+  renderer.capturePageCurl = pageCurl && !style.allowScript &&
+      ['android', 'ios', 'macos', 'windows'].includes(style.readerPlatform)
+    ? () => window.flutter_inappwebview.callHandler('capturePageCurl') : undefined
+
   if (!paintOnly) {
-    const renderer = reader.view.renderer
     const attributes = {
       'mobile-image-fit': String(style.mobileImageFit === true),
       'mobile-touch-paging': String(style.mobileTouchPaging === true),
@@ -2205,6 +2216,14 @@ window.analyzeReaderDocument = async () => {
 }
 window.getIndexToc = () => reader.view.book.indexToc ?? reader.toc
 
+const chapterCounters = new WeakMap()
+window.getChapterWordCount = href => {
+  const view = reader.view
+  if (isPdf || !view?.book?.toc || !href) return null
+  if (!chapterCounters.has(view.book)) chapterCounters.set(view.book, chapterCounter(view))
+  return chapterCounters.get(view.book)(href)
+}
+
 window.updateVerticalPageChrome = chrome => {
   style.verticalPageChrome = chrome
   applyVerticalPageChrome(reader?.view?.renderer, style)
@@ -2214,6 +2233,7 @@ window.changeStyle = (newStyle) => {
   const oldStyle = style
   style = { ...style, ...newStyle }
   console.log('changeStyle', JSON.stringify(style))
+  if (oldStyle.eInkMode !== style.eInkMode && footnoteDialog.style.display !== 'none') closeFootnote()
   setStyle(oldStyle)
   
   // Update code highlighting theme if changed
@@ -2353,12 +2373,14 @@ window.nextSection = () => reader.view.renderer.nextSection()
 window.initTts = () => reader.view.initTTS()
 
 const ttsNavigator = new TtsNavigator(() => reader.view)
-window.ttsSetParagraphMode = (enabled, maxCharacters = 240) => {
+window.ttsSetParagraphMode = (enabled, maxCharacters = 240, sentenceMode = false) => {
   const paragraphMode = enabled === true
   const limit = Number.isInteger(maxCharacters) && maxCharacters >= 100 && maxCharacters <= 2000
     ? maxCharacters : 240
   if ((reader.view.ttsParagraphMode === true) === paragraphMode
-    && (!paragraphMode || reader.view.ttsMaxCharacters === limit)) return
+    && (!paragraphMode || (reader.view.ttsMaxCharacters === limit
+      && reader.view.ttsSentenceMode === sentenceMode))) return
+  reader.view.ttsSentenceMode = sentenceMode
   // Switching service must not reuse a cursor with the old unit boundaries.
   ttsNavigator.stop()
   reader.view.initTTS(true)

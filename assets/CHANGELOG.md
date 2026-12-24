@@ -1,10 +1,46 @@
 # Modu changelog
 
-Latest stable: **1.3.49+10216**. Updated 2026-12-23.
+Latest stable: **1.3.50+10217**. Updated 2026-12-24.
 
 [Settings](../docs/SETTINGS.md) · [中文设置指南](../docs/SETTINGS_zh.md) · [Published releases](https://github.com/sobranie2406/modureader/releases)
 
 Older sections retain their original version scope; they are not current acceptance reports.
+
+## 1.3.50
+
+### English
+
+- Feat(bangumi): Add My Bangumi Collections with editable status, rating, short comment and privacy, per-episode or current-page batch progress updates, and reading-percentage estimates confirmed before submitting.
+- Feat(bangumi): Show long reviews, related items, authors, characters and rating-filtered comments on book details, support browser sign-in when an authorized service is configured, paginate the chapter list, show how many chapters a batch update will change, and prompt to refresh when a commit succeeds but refresh fails.
+- Feat(dictionary): Raise limits to 1 GiB per MDX, 4 GiB per MDD or ZIP and 8 GiB extracted in total with up to 4 million index entries, keep installed dictionaries searchable during import, and read large MDD resources by index with import progress.
+- Feat(bookshelf): Follow the pressed point when dragging covers and return smoothly on cancel; fade titles and toolbars between normal and selection modes to avoid overlap and layout jumps.
+- Feat(ai): Prioritize conversations, selection questions and AI knowledge records in home history, allow viewing and follow-ups without opening the source book using only visible messages, and refresh conversations saved by other windows.
+- Feat(sync): Add a per-service sync scope (full, reading data, or progress only) so reading on another device can fetch just progress and save data.
+- Feat(reader): Show word counts for each chapter in the EPUB table of contents.
+- Feat(tts): Add a dedicated DeepSeek speech interface and single-sentence replay to reduce dropped sentence endings at high speed; add multi-role narration with separate system voices and speeds for narration and dialogue, per-book settings and optional AI preprocessing.
+- Feat(reader): Start continuous OCR narration from selected text or recognition results and turn pages automatically when a page finishes; keep translated text when narration continues after page turns or chapter changes.
+- Feat(eink): Show footnotes with an opaque white background and black text in e-ink mode, and support manual full refresh or automatic refresh after a set number of page turns.
+- Feat(ai): Add local AI usage and cost estimates by purpose with custom prices, plugin pricing rules, monthly reminders and pause at limit; only priced requests whose currency matches count toward budgets.
+- Fix(bookshelf): Fix tag loading placeholders on book details, save EPUB illustrations to Android galleries using their real format, and show new content after deleting and re-importing a modified EPUB.
+- Fix(ocr): Retry a temporarily interrupted model download once, list failed file names in the message, and keep already verified files.
+- Fix(reader): Reduce stutter, jumps and blank gaps when continuous scrolling passes full-page covers or clustered images; fix Android page-curl displacement and double-page spine alignment; fix mobile selection handles that could not be dragged or shrank back, keeping the last valid selection at page edges.
+
+### 简体中文
+
+- Feat(bangumi): 新增「我的 Bangumi 收藏」，可编辑收藏状态、评分、短评和隐私，逐章或按当前页批量标记进度，并按本地阅读百分比估算后确认提交。
+- Feat(bangumi): 书籍详情可看长评、关联条目、作者、角色与按评分筛选的短评，支持已配置授权服务时在浏览器登录，章节列表支持翻页，批量标记前显示将修改的章节数，提交成功但刷新失败时提示重新刷新。
+- Feat(dictionary): 词典导入上限提升至单 MDX 1 GiB、单个 MDD 或 ZIP 4 GiB、解压合计 8 GiB 与 400 万条索引，导入期间仍可查询已安装词典，按索引读取大型 MDD 并显示导入进度。
+- Feat(bookshelf): 长按拖动封面时跟随按下位置并在取消时平滑归位；书架和文件夹进入或退出多选时标题与工具栏依次淡入淡出，减少重叠与布局跳动。
+- Feat(ai): 首页 AI 历史优先显示对话、划选提问和 AI 知识记录，无需打开原书即可查看并仅用可见对话追问，重新打开时刷新其他窗口保存的对话。
+- Feat(sync): 按服务选择同步范围（完整、阅读记录或仅进度），跨设备续读时可仅同步阅读进度，减少流量消耗。
+- Feat(reader): EPUB 目录可显示每章字数。
+- Feat(tts): 新增独立 DeepSeek 语音接口与单句重读，减少加速播放时句尾段尾漏读；新增多角色朗读，可为旁白和对话分别设置系统音色与语速，支持按书设置与可选 AI 预处理。
+- Feat(reader): OCR 可从选中文字或识别结果连续朗读，读完当前页自动翻页续读；翻页或跨章后继续朗读时保持译文。
+- Feat(eink): 墨水屏模式脚注改为不透明白底黑字，支持手动全刷或按翻页次数自动全刷。
+- Feat(ai): 新增按用途统计的 AI 用量与费用估算，支持自定价格、插件计价规则、月度提醒与到限暂停，仅已计价且币种相符的请求计入预算。
+- Fix(bookshelf): 修复书籍详情标签加载占位显示异常、Android 保存 EPUB 插图未按实际格式写入相册、删除后重新导入修改过的 EPUB 仍显示旧内容的问题。
+- Fix(ocr): 模型下载遇到临时中断自动重试一次，失败时列出出错文件名，已通过校验的文件保留。
+- Fix(reader): 减少连续滚动经过整页封面或多图集中加载时的卡顿、回跳与留白；修复 Android 仿真翻页错位和双页书脊位置异常；修复移动端划选手柄拖不动或松手缩回，拖到页边保留最后一次有效选区。
 
 ## 1.3.49
 

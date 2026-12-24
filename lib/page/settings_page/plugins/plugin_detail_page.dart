@@ -133,10 +133,13 @@ class PluginDetailPage extends StatelessWidget {
           for (final applied in record.applied)
             CustomSettingsTile(
               child: ListTile(
-                leading: Icon(applied.kind == kSelectionActionContributionKind
-                    ? Icons.ads_click
-                    : Icons.chat_bubble_outline),
-                title: Text(_appliedLabel(applied, toolbarItems)),
+                leading: Icon(
+                    applied.kind == kSelectionActionContributionKind
+                        ? Icons.ads_click
+                        : applied.kind == kAiPricingContributionKind
+                            ? Icons.calculate_outlined
+                            : Icons.chat_bubble_outline),
+                title: Text(_appliedLabel(context, applied, toolbarItems)),
                 subtitle: Text('${applied.kind} · ${applied.id}'),
               ),
             ),
@@ -156,8 +159,11 @@ class PluginDetailPage extends StatelessWidget {
     );
   }
 
-  String _appliedLabel(
-      AppliedContribution applied, List<SelectionToolbarItem> toolbarItems) {
+  String _appliedLabel(BuildContext context, AppliedContribution applied,
+      List<SelectionToolbarItem> toolbarItems) {
+    if (applied.kind == kAiPricingContributionKind) {
+      return ModuStrings.text(context, 'AI 计费规则', 'AI pricing rules');
+    }
     if (applied.kind == kSelectionActionContributionKind) {
       for (final item in toolbarItems) {
         if (item.id == applied.id) {

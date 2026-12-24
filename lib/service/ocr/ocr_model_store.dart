@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'package:anx_reader/service/offline_model_import.dart';
@@ -23,6 +24,8 @@ class OcrModelStore {
   final Dio _dio;
   final OcrModelSpec model;
   OcrDownloadSource downloadSource;
+  String? _failedFile;
+  String? get failedFile => _failedFile;
   static bool _downloading = false;
   static final Set<String> _deleting = {};
   static final Map<String, int> _readers = {};
@@ -68,7 +71,7 @@ class OcrModelStore {
       final dir = await root();
       final targets = <(String, FileSystemEntityType)>[];
       for (final name in model.files.keys) {
-        if (!RegExp(r'^[a-zA-Z0-9_-]+\.(onnx|yml)$').hasMatch(name)) {
+        if (!RegExp(r'^[a-zA-Z0-9_-]+\.(onnx|yml|txt)$').hasMatch(name)) {
           throw StateError('Invalid OCR model filename');
         }
         for (final suffix in ['', '.part']) {
@@ -115,6 +118,9 @@ class OcrModelStore {
     final spec = model.files[file];
     if (spec == null) throw ArgumentError.value(file, 'file');
     final absolute = Uri.parse(spec.$1).hasScheme;
+    if (model == OcrModels.manga && source == OcrDownloadSource.gitee) {
+      return 'https://gitee.com/sobranie2406/modu-models/releases/download/manga-ocr-v1/$file';
+    }
     return source == OcrDownloadSource.gitee
         ? '$mirrorBase/${model.id}-${model.revision}-${absolute ? file : spec.$1.split('/').last}'
         : absolute
@@ -188,6 +194,7 @@ class OcrModelStore {
       throw StateError('OCR model files are busy');
     }
     _downloading = true;
+    _failedFile = null;
     try {
       await _downloadFiles(token, progress, downloadSource);
     } finally {
@@ -210,31 +217,26 @@ class OcrModelStore {
       if (!await validFile(path, spec.$2, spec.$3)) {
         final partial = File('$path.part');
         try {
-          var uri = Uri.parse(downloadUrl(entry.key, source));
-          for (var hop = 0;; hop++) {
-            check();
-            if (hop > 5 || !allowedDownloadUri(uri, source)) {
-              throw const FormatException(
-                  'Untrusted OCR model download redirect');
+          final base = downloadUrl(entry.key, source);
+          final split = model == OcrModels.manga &&
+              source == OcrDownloadSource.gitee &&
+              entry.key == 'decoder.onnx';
+          const limit = 64 * 1024 * 1024;
+          final parts = split
+              ? [('$base.part-01', limit), ('$base.part-02', spec.$2 - limit)]
+              : [(base, spec.$2)];
+          // Own the handle: IOSink.addStream closes it on stream errors,
+          // so a second close can hide the original network failure.
+          final output = await partial.open(mode: FileMode.write);
+          try {
+            var offset = 0;
+            for (final (url, size) in parts) {
+              await _downloadPart(output, offset, Uri.parse(url), size, source,
+                  token, (n) => progress(done + offset + n, totalBytes));
+              offset += size;
             }
-            final response = await _dio.download(uri.toString(), partial.path,
-                cancelToken: token,
-                options: Options(
-                    receiveTimeout: const Duration(minutes: 2),
-                    followRedirects: false,
-                    validateStatus: (status) =>
-                        status == 200 ||
-                        [301, 302, 303, 307, 308].contains(status)),
-                onReceiveProgress: (n, _) {
-              if (n > spec.$2) token.cancel('Oversized OCR model');
-              progress(done + n, totalBytes);
-            });
-            if (response.statusCode == 200) break;
-            final location = response.headers.value('location');
-            if (location == null) {
-              throw const FormatException('Missing OCR model redirect');
-            }
-            uri = uri.resolve(location);
+          } finally {
+            await output.close();
           }
           check();
           if (!await validFile(partial.path, spec.$2, spec.$3)) {
@@ -245,6 +247,9 @@ class OcrModelStore {
           final old = File(path);
           if (await old.exists()) await old.delete();
           await partial.rename(path);
+        } catch (_) {
+          _failedFile = entry.key;
+          rethrow;
         } finally {
           if (await partial.exists()) await partial.delete();
         }
@@ -252,5 +257,88 @@ class OcrModelStore {
       done += spec.$2;
       progress(done, totalBytes);
     }
+  }
+
+  Future<void> _downloadPart(
+      RandomAccessFile output,
+      int offset,
+      Uri url,
+      int size,
+      OcrDownloadSource source,
+      CancelToken token,
+      void Function(int) progress) async {
+    for (var attempt = 0;; attempt++) {
+      if (token.isCancelled) throw token.cancelError!;
+      try {
+        final body = await _openDownload(url, source, token);
+        var received = 0;
+        await for (final chunk
+            in body.stream.timeout(const Duration(minutes: 2))) {
+          if (token.isCancelled) throw token.cancelError!;
+          received += chunk.length;
+          if (received > size) {
+            throw const FormatException('Oversized OCR model');
+          }
+          await output.writeFrom(chunk);
+          progress(received);
+        }
+        if (received != size) throw const HttpException('Incomplete OCR model');
+        return;
+      } catch (error) {
+        if (token.isCancelled) throw token.cancelError!;
+        if (attempt != 0 || !_transient(error)) rethrow;
+        // The mirror may ignore Range. Restart only this part at its original URL.
+        await output.setPosition(offset);
+        progress(0);
+        await Future.any([
+          token.whenCancel,
+          Future<void>.delayed(const Duration(seconds: 1))
+        ]);
+      }
+    }
+  }
+
+  static bool _transient(Object error) {
+    if (error is DioException) {
+      if (error.type == DioExceptionType.badResponse) {
+        return const {408, 500, 502, 503, 504}
+            .contains(error.response?.statusCode);
+      }
+      if (error.type != DioExceptionType.unknown) {
+        return const {
+          DioExceptionType.connectionError,
+          DioExceptionType.connectionTimeout,
+          DioExceptionType.receiveTimeout,
+          DioExceptionType.sendTimeout,
+        }.contains(error.type);
+      }
+      error = error.error ?? error;
+    }
+    return error is TimeoutException ||
+        error is SocketException ||
+        error is HttpException;
+  }
+
+  Future<ResponseBody> _openDownload(
+      Uri uri, OcrDownloadSource source, CancelToken token) async {
+    for (var hop = 0; hop <= 5 && allowedDownloadUri(uri, source); hop++) {
+      final response = await _dio.get<ResponseBody>(uri.toString(),
+          cancelToken: token,
+          options: Options(
+              responseType: ResponseType.stream,
+              receiveTimeout: const Duration(minutes: 2),
+              followRedirects: false,
+              validateStatus: (status) =>
+                  status == 200 || [301, 302, 303, 307, 308].contains(status)));
+      final body = response.data!;
+      if (response.statusCode == 200) return body;
+      await body.stream.listen(null).cancel();
+      final location = response.headers.value('location');
+      if (location == null) {
+        throw const FormatException('Missing OCR model redirect');
+      }
+      uri = uri.resolve(location);
+    }
+    throw const FormatException('Untrusted OCR model download redirect');
   }
 }

@@ -10,6 +10,7 @@ import 'package:anx_reader/utils/bookshelf_grid_layout.dart';
 import 'package:anx_reader/widgets/bookshelf/book_item.dart';
 import 'package:anx_reader/widgets/bookshelf/book_selection_actions.dart';
 import 'package:anx_reader/widgets/bookshelf/folder_pin_menu.dart';
+import 'package:anx_reader/widgets/bookshelf/selection_chrome_switcher.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -247,64 +248,78 @@ class _BookOpenedFolderState extends ConsumerState<BookOpenedFolder> {
     final dialog = AlertDialog(
       // OHOS defaults to an outer scroll view; the grid needs bounded height.
       scrollable: false,
+      // Keep the surface width fixed when the action area swaps between its
+      // short ordinary row and the taller selection controls.
+      constraints:
+          BoxConstraints.tightFor(width: math.max(280.0, contentWidth + 24.0)),
       insetPadding: const EdgeInsets.all(outerInset),
       contentPadding:
           const EdgeInsets.fromLTRB(contentInset, 12, contentInset, 20),
       actionsPadding:
           const EdgeInsets.fromLTRB(contentInset, 0, contentInset, 16),
-      title: selectionMode
-          ? Text(ModuStrings.format(
-              context, '已选 {count} 本', '{count} books selected',
-              values: {'count': selectedIds.length}))
-          : isEditingName
-              ? Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _nameController,
-                        decoration: InputDecoration(
-                          border: OutlineInputBorder(),
-                        ),
-                        autofocus: true,
+      title: SelectionChromeSwitcher(
+        key: const ValueKey('folder-title-chrome'),
+        selectionMode: selectionMode,
+        normal: isEditingName
+            ? Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _nameController,
+                      decoration: InputDecoration(
+                        border: OutlineInputBorder(),
                       ),
+                      autofocus: true,
                     ),
-                    IconButton(
-                      icon: Icon(Icons.check),
-                      onPressed: _updateGroupName,
-                    ),
-                    IconButton(
-                      icon: Icon(Icons.close),
-                      onPressed: () {
-                        setState(() {
-                          _nameController.text = currentGroupName;
-                          isEditingName = false;
-                        });
-                      },
-                    ),
-                  ],
-                )
-              : Tooltip(
-                  // AlertDialog.title is not a Flex parent. Wrapping this in
-                  // Flexible threw "Incorrect use of ParentDataWidget" and
-                  // left the whole folder dialog blank/gray on Android.
-                  message: currentGroupName,
-                  child: TextButton(
+                  ),
+                  IconButton(
+                    icon: Icon(Icons.check),
+                    onPressed: _updateGroupName,
+                  ),
+                  IconButton(
+                    icon: Icon(Icons.close),
                     onPressed: () {
                       setState(() {
-                        isEditingName = true;
+                        _nameController.text = currentGroupName;
+                        isEditingName = false;
                       });
                     },
-                    child: Text(
-                      currentGroupName,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        height: 1.15,
-                      ),
+                  ),
+                ],
+              )
+            : Tooltip(
+                // AlertDialog.title is not a Flex parent. Wrapping this in
+                // Flexible threw "Incorrect use of ParentDataWidget" and
+                // left the whole folder dialog blank/gray on Android.
+                message: currentGroupName,
+                child: TextButton(
+                  onPressed: () {
+                    setState(() {
+                      isEditingName = true;
+                    });
+                  },
+                  child: Text(
+                    currentGroupName,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      height: 1.15,
                     ),
                   ),
                 ),
+              ),
+        selection: Text(ModuStrings.format(
+            context, '已选 {count} 本', '{count} books selected',
+            values: {'count': selectedIds.length})),
+        duration: const Duration(milliseconds: 160),
+        reverseDuration: const Duration(milliseconds: 140),
+        normalCurve: SelectionChromeSwitcher.headerNormalCurve,
+        selectionCurve: SelectionChromeSwitcher.headerSelectionCurve,
+        normalOffset: const Offset(0, -2),
+        selectionOffset: const Offset(0, -4),
+        alignment: Alignment.centerLeft,
+      ),
       content: SizedBox(
         width: contentWidth,
         child: GridView.builder(
@@ -373,63 +388,88 @@ class _BookOpenedFolderState extends ConsumerState<BookOpenedFolder> {
                       style: TextStyle(
                           color: Theme.of(context).colorScheme.error)),
                 if (_movingOut) const LinearProgressIndicator(),
-                if (selectionMode) ...[
-                  _shelfDropTarget(outside: false),
-                  TextButton(
-                    onPressed: () => setState(() {
-                      if (selectedIds.length == books.length) {
-                        selectedIds.clear();
-                      } else {
-                        selectedIds.addAll(books.map((book) => book.id));
-                      }
-                    }),
-                    child: Text(selectedIds.length == books.length
-                        ? ModuStrings.text(context, '取消全选', 'Deselect all')
-                        : ModuStrings.text(context, '全选', 'Select all')),
-                  ),
-                  TextButton(
-                    onPressed: () => setState(() {
-                      selectionMode = false;
-                      selectedIds.clear();
-                    }),
-                    child: Text(L10n.of(context).commonCancel),
-                  ),
-                  BookSelectionActions(
-                    books: books
-                        .where((book) => selectedIds.contains(book.id))
-                        .toList(),
-                    onCompleted: () => Navigator.pop(context),
-                    onDeleted: _removeSelectedAndStay,
-                    onMoved: _removeSelectedAndPopIfFolderEmpty,
-                  ),
-                ] else ...[
-                  if (books.isNotEmpty)
-                    FolderPinMenu(groupId: books.first.groupId),
-                  TextButton(
-                      onPressed: books.isEmpty
-                          ? null
-                          : () {
-                              ref
-                                  .read(bookListProvider.notifier)
-                                  .dissolveGroup(books);
-                              Navigator.pop(context);
+                SizedBox(
+                  width: contentWidth,
+                  child: SelectionChromeSwitcher(
+                    key: const ValueKey('folder-actions-chrome'),
+                    selectionMode: selectionMode,
+                    normal: Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        if (books.isNotEmpty)
+                          FolderPinMenu(groupId: books.first.groupId),
+                        TextButton(
+                            onPressed: books.isEmpty
+                                ? null
+                                : () {
+                                    ref
+                                        .read(bookListProvider.notifier)
+                                        .dissolveGroup(books);
+                                    Navigator.pop(context);
+                                  },
+                            child: Text(L10n.of(context).commonDissolve)),
+                        TextButton(
+                            onPressed: () {
+                              isEditing = !isEditing;
+                              setState(() {});
                             },
-                      child: Text(L10n.of(context).commonDissolve)),
-                  TextButton(
-                      onPressed: () {
-                        isEditing = !isEditing;
-                        setState(() {});
-                      },
-                      child: Text(isEditing
-                          ? L10n.of(context).commonCancel
-                          : L10n.of(context).commonEdit)),
-                ],
+                            child: Text(isEditing
+                                ? L10n.of(context).commonCancel
+                                : L10n.of(context).commonEdit)),
+                      ],
+                    ),
+                    selection: Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        _shelfDropTarget(outside: false),
+                        TextButton(
+                          onPressed: () => setState(() {
+                            if (selectedIds.length == books.length) {
+                              selectedIds.clear();
+                            } else {
+                              selectedIds.addAll(books.map((book) => book.id));
+                            }
+                          }),
+                          child: Text(selectedIds.length == books.length
+                              ? ModuStrings.text(
+                                  context, '取消全选', 'Deselect all')
+                              : ModuStrings.text(context, '全选', 'Select all')),
+                        ),
+                        TextButton(
+                          onPressed: () => setState(() {
+                            selectionMode = false;
+                            selectedIds.clear();
+                          }),
+                          child: Text(L10n.of(context).commonCancel),
+                        ),
+                        BookSelectionActions(
+                          books: books
+                              .where((book) => selectedIds.contains(book.id))
+                              .toList(),
+                          onCompleted: () => Navigator.pop(context),
+                          onDeleted: _removeSelectedAndStay,
+                          onMoved: _removeSelectedAndPopIfFolderEmpty,
+                        ),
+                      ],
+                    ),
+                    duration: const Duration(milliseconds: 220),
+                    reverseDuration: const Duration(milliseconds: 160),
+                    normalOffset: const Offset(0, 2),
+                    selectionOffset: const Offset(0, 6),
+                    alignment: Alignment.topRight,
+                  ),
+                ),
               ],
             )),
           ),
         )
       ],
     );
+
     return PopScope(
       // Any transient editing state inside the folder must be consumed by the
       // back gesture before the folder dialog itself is popped. Priority:

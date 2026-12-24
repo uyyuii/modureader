@@ -1,7 +1,7 @@
 import 'package:anx_reader/utils/app_motion.dart';
 
 import 'dart:io';
-
+import 'package:anx_reader/service/book_player/book_player_server.dart';
 import 'package:anx_reader/service/linked_books.dart';
 import 'package:anx_reader/l10n/modu_strings.dart';
 
@@ -377,6 +377,8 @@ Future<void> deleteBooksFromBookshelf(
   var clearedHistories = 0;
   for (final book in list) {
     await bookKnowledgeIndexQueue.cancelAndRemove(book.id);
+    // Revoke the old served URL so a re-import never reads cached content.
+    Server().forgetBookFile(File(book.fileFullPath));
     await bookDao.setDeleted(book.id, true);
     if (mode == DeleteBookMode.deleteSource) {
       // Linked books resolve this to the external original; normal imports to

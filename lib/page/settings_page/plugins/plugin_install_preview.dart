@@ -136,6 +136,9 @@ class PluginInstallPreviewPage extends StatelessWidget {
         manifest.contributions.whereType<AiSkillContribution>().length;
     final actions =
         manifest.contributions.whereType<SelectionActionContribution>().length;
+    final pricingRules = manifest.contributions
+        .whereType<AiPricingContribution>()
+        .fold<int>(0, (sum, contribution) => sum + contribution.rules.length);
     final skipped =
         manifest.contributions.whereType<UnknownContribution>().length;
     return [
@@ -147,6 +150,10 @@ class PluginInstallPreviewPage extends StatelessWidget {
             context,
             ModuStrings.text(context, '划词工具栏动作', 'Selection toolbar actions'),
             '$actions'),
+      if (pricingRules > 0)
+        _valueTile(context,
+            ModuStrings.text(context, 'AI 计费规则', 'AI pricing rules'),
+            '$pricingRules'),
       if (manifest.settings.isNotEmpty)
         _valueTile(
             context,
@@ -157,7 +164,7 @@ class PluginInstallPreviewPage extends StatelessWidget {
             context,
             ModuStrings.text(context, '未知的贡献类型会被跳过，不影响其余内容。',
                 'Unknown contribution kinds are skipped; the rest still installs.')),
-      if (prompts == 0 && actions == 0 && skipped == 0)
+      if (prompts == 0 && actions == 0 && pricingRules == 0 && skipped == 0)
         _notice(context,
             ModuStrings.text(context, '这个包不添加任何内容。', 'This package adds nothing.')),
     ];

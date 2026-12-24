@@ -12,12 +12,23 @@ class AiHistoryNotifier
     _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool snapshot = false}) async {
+    final previous = state;
+    // A slow picker refresh must not overwrite a later save or deletion.
+    bool canPublish() => mounted && (!snapshot || identical(previous, state));
+
     try {
-      final history = await AiHistoryStore.readHistory();
-      state = AsyncValue.data(history);
+      // A UI refresh reads the latest committed snapshot directly instead of
+      // joining the write queue, so it can never wait behind an in-flight
+      // mutation (or make that mutation wait for the UI frame).
+      final history = snapshot
+          ? await AiHistoryStore.readLatestSnapshot()
+          : await AiHistoryStore.readHistory();
+      if (canPublish()) state = AsyncValue.data(history);
     } catch (error, stack) {
-      state = AsyncValue.error(error, stack);
+      if (mounted && !snapshot) {
+        state = AsyncValue.error(error, stack);
+      }
     }
   }
 
@@ -25,6 +36,12 @@ class AiHistoryNotifier
     state = const AsyncValue.loading();
     await _load();
   }
+
+  /// Re-read the latest committed history in place, keeping the current list
+  /// visible while loading and on read errors. Used when a history surface
+  /// opens so conversations saved by another window/instance show up without
+  /// a spinner flashing.
+  Future<void> reload() => _load(snapshot: true);
 
   Future<void> upsert(AiChatHistoryEntry entry) async {
     await AiHistoryStore.upsertEntry(entry);

@@ -29,6 +29,7 @@ import 'package:anx_reader/utils/toast/common.dart';
 import 'package:anx_reader/widgets/bookshelf/book_import_picker.dart';
 import 'package:anx_reader/widgets/bookshelf/book_folder.dart';
 import 'package:anx_reader/widgets/bookshelf/book_selection_actions.dart';
+import 'package:anx_reader/widgets/bookshelf/selection_chrome_switcher.dart';
 import 'package:anx_reader/widgets/bookshelf/stop_vectorization_button.dart';
 import 'package:anx_reader/widgets/bookshelf/sync_button.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
@@ -510,15 +511,26 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
 
     Widget body = Column(
       children: [
-        if (!_selectionMode) buildFilterBar(),
-        if (_selectionMode)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            child: BookSelectionActions(
-              books: selectedBooks,
-              onCompleted: exitSelectionMode,
+        SizedBox(
+          width: double.infinity,
+          child: SelectionChromeSwitcher(
+            key: const ValueKey('bookshelf-body-chrome'),
+            selectionMode: _selectionMode,
+            normal: buildFilterBar(),
+            selection: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: BookSelectionActions(
+                books: selectedBooks,
+                onCompleted: exitSelectionMode,
+              ),
             ),
+            duration: const Duration(milliseconds: 220),
+            reverseDuration: const Duration(milliseconds: 160),
+            normalOffset: const Offset(0, -2),
+            selectionOffset: const Offset(0, -6),
+            alignment: Alignment.topCenter,
           ),
+        ),
         const _KnowledgeQueueBanner(),
         Expanded(
           child: DropTarget(
@@ -589,87 +601,78 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
 
     PreferredSizeWidget appBar = AppBar(
       forceMaterialTransparency: true,
-      title: _selectionMode
-          ? Text(ModuStrings.format(
-              context, '已选 {count} 本', '{count} books selected',
-              values: {'count': selectedBooks.length}))
-          : LayoutBuilder(
-              builder: (context, constraints) {
-                // On narrow phones the action row can leave very little room
-                // for the title. Collapse the search field to a compact
-                // icon-only chip instead of a squashed ellipsis.
-                final compact = constraints.maxWidth < 190;
-                return Container(
-                  height: 34,
-                  constraints: const BoxConstraints(maxWidth: 400),
-                  child: FilledContainer(
-                    color: Theme.of(context).colorScheme.surface.withAlpha(80),
-                    child: InkWell(
-                      onTap: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const SearchPage(),
-                          ),
-                        );
-                      },
-                      child: Padding(
-                        padding:
-                            EdgeInsets.symmetric(horizontal: compact ? 10 : 12),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.search,
-                                size: 20, color: Colors.grey),
-                            if (!compact) const SizedBox(width: 8),
-                            if (!compact)
-                              Expanded(
-                                child: Text(
-                                  L10n.of(context).searchBooksOrNotes,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .bodyMedium
-                                      ?.copyWith(
-                                          color: Theme.of(context).hintColor),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                          ],
+      title: SizedBox(
+        width: double.infinity,
+        height: 34,
+        child: SelectionChromeSwitcher(
+          key: const ValueKey('bookshelf-title-chrome'),
+          selectionMode: _selectionMode,
+          normal: LayoutBuilder(
+            builder: (context, constraints) {
+              // On narrow phones the action row can leave very little room
+              // for the title. Collapse the search field to a compact
+              // icon-only chip instead of a squashed ellipsis.
+              final compact = constraints.maxWidth < 190;
+              return Container(
+                height: 34,
+                constraints: const BoxConstraints(maxWidth: 400),
+                child: FilledContainer(
+                  color: Theme.of(context).colorScheme.surface.withAlpha(80),
+                  child: InkWell(
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const SearchPage(),
                         ),
+                      );
+                    },
+                    child: Padding(
+                      padding:
+                          EdgeInsets.symmetric(horizontal: compact ? 10 : 12),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.search,
+                              size: 20, color: Colors.grey),
+                          if (!compact) const SizedBox(width: 8),
+                          if (!compact)
+                            Expanded(
+                              child: Text(
+                                L10n.of(context).searchBooksOrNotes,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodyMedium
+                                    ?.copyWith(
+                                        color: Theme.of(context).hintColor),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                   ),
-                );
-              },
-            ),
-      actions: _selectionMode
-          ? [
-              TextButton(
-                onPressed: visibleBooks.isEmpty
-                    ? null
-                    : () {
-                        setState(() {
-                          if (selectedBooks.length == visibleBooks.length) {
-                            _selectedBookIds.clear();
-                          } else {
-                            _selectedBookIds
-                              ..clear()
-                              ..addAll(visibleBooks.map((book) => book.id));
-                          }
-                        });
-                      },
-                child: Text(
-                  selectedBooks.length == visibleBooks.length &&
-                          visibleBooks.isNotEmpty
-                      ? ModuStrings.text(context, '取消全选', 'Deselect all')
-                      : ModuStrings.text(context, '全选', 'Select all'),
                 ),
-              ),
-              IconButton(
-                tooltip: ModuStrings.text(context, '退出选择', 'Exit selection'),
-                onPressed: exitSelectionMode,
-                icon: const Icon(Icons.close),
-              ),
-            ]
-          : [
+              );
+            },
+          ),
+          selection: Text(ModuStrings.format(
+              context, '已选 {count} 本', '{count} books selected',
+              values: {'count': selectedBooks.length})),
+          duration: const Duration(milliseconds: 160),
+          reverseDuration: const Duration(milliseconds: 140),
+          normalCurve: SelectionChromeSwitcher.headerNormalCurve,
+          selectionCurve: SelectionChromeSwitcher.headerSelectionCurve,
+          normalOffset: const Offset(0, -2),
+          selectionOffset: const Offset(0, -4),
+          alignment: Alignment.centerLeft,
+        ),
+      ),
+      actions: [
+        SelectionChromeSwitcher(
+          key: const ValueKey('bookshelf-actions-chrome'),
+          selectionMode: _selectionMode,
+          normal: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
               if (visibleBooks.isNotEmpty)
                 IconButton(
                   tooltip: ModuStrings.text(context, '选择', 'Select'),
@@ -837,6 +840,47 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
                     );
                   }),
             ],
+          ),
+          selection: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextButton(
+                onPressed: visibleBooks.isEmpty
+                    ? null
+                    : () {
+                        setState(() {
+                          if (selectedBooks.length == visibleBooks.length) {
+                            _selectedBookIds.clear();
+                          } else {
+                            _selectedBookIds
+                              ..clear()
+                              ..addAll(visibleBooks.map((book) => book.id));
+                          }
+                        });
+                      },
+                child: Text(
+                  selectedBooks.length == visibleBooks.length &&
+                          visibleBooks.isNotEmpty
+                      ? ModuStrings.text(context, '取消全选', 'Deselect all')
+                      : ModuStrings.text(context, '全选', 'Select all'),
+                ),
+              ),
+              IconButton(
+                tooltip: ModuStrings.text(context, '退出选择', 'Exit selection'),
+                onPressed: exitSelectionMode,
+                icon: const Icon(Icons.close),
+              ),
+            ],
+          ),
+          duration: const Duration(milliseconds: 160),
+          reverseDuration: const Duration(milliseconds: 140),
+          normalCurve: SelectionChromeSwitcher.headerNormalCurve,
+          selectionCurve: SelectionChromeSwitcher.headerSelectionCurve,
+          normalOffset: const Offset(0, -2),
+          selectionOffset: const Offset(0, -4),
+          alignment: Alignment.centerRight,
+        ),
+      ],
     );
 
     return PopScope(
