@@ -36,7 +36,13 @@ class ReaderFileAccess {
 
   void revokeFile(File file) {
     final path = file.absolute.path;
-    _files.removeWhere((_, entry) => entry.$1 == path);
+    String canonical;
+    try {
+      canonical = file.resolveSymbolicLinksSync();
+    } on FileSystemException {
+      canonical = path;
+    }
+    _files.removeWhere((_, entry) => entry == path || entry == canonical);
   }
 
   void revoke(String token) => _files.remove(token);

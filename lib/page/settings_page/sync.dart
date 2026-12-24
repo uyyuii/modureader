@@ -216,49 +216,6 @@ class _SyncSettingState extends ConsumerState<SyncSetting> {
                 ),
               ),
             ),
-            if (!iCloud)
-              SettingsTile.navigation(
-                  key: const ValueKey('sync-server-config'),
-                  title: Text(s3
-                      ? ModuStrings.text(context, '对象存储（S3 兼容）',
-                          'Object storage (S3 compatible)')
-                      : L10n.of(context).settingsSyncWebdav),
-                  leading: const Icon(Icons.cloud),
-                  description: s3
-                      ? Text(ModuStrings.text(context, "各设备填写相同的桶和同步目录。",
-                          "Use the same bucket and sync folder on each device."))
-                      : Text(ModuStrings.text(
-                          context,
-                          "各设备连接同一同步目录，即可同步书籍、笔记和阅读进度。",
-                          "Connect each device to the same folder to sync books, notes and reading progress.")),
-                  value: Text(
-                      Prefs().getSyncInfo(protocol)[s3 ? 'bucket' : 'url'] ??
-                          ModuStrings.text(context, '未设置', 'Not configured')),
-                  enabled: canConfigure,
-                  onPressed: (context) async {
-                    if (Sync().hasActiveTransfers) {
-                      AnxToast.show(ModuStrings.text(context, '请等待传输结束后再修改。',
-                          'Wait for transfers to finish before changing settings.'));
-                      return;
-                    }
-                    if (s3) {
-                      final values = await showDialog<Map<String, dynamic>>(
-                          context: context,
-                          barrierDismissible: false,
-                          animationStyle: AppMotion.style,
-                          builder: (_) => S3SettingsDialog(
-                              initial: Prefs().getSyncInfo(SyncProtocol.s3)));
-                      if (values != null &&
-                          !Sync().hasActiveTransfers &&
-                          !Prefs().webdavStatus) {
-                        Prefs().setSyncInfo(SyncProtocol.s3, values);
-                        SyncClientFactory.initializeCurrentClient();
-                      }
-                    } else {
-                      await showWebdavDialog(context);
-                    }
-                    if (mounted) setState(() {});
-                  }),
             SettingsTile.navigation(
                 title: Text(s3
                     ? ModuStrings.text(context, '对象存储（S3 兼容）',

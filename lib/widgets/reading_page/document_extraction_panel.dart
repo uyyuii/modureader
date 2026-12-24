@@ -241,7 +241,7 @@ class _DocumentExtractionPanelState extends State<DocumentExtractionPanel> {
     return page >= 0 && page < _total ? page : null;
   }
 
-  String get _spoken => _formatted[_page]?.spoken ?? _result!;
+  String get _spoken => _formatted[_page] ?? _result!;
   String get _chapter => t('第 ${_page + 1} 页', 'Page ${_page + 1}');
 
   Future<bool> _continueNarration(

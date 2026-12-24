@@ -3388,6 +3388,22 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
 
   Widget buildWebviewWithIOSWorkaround(
       BuildContext context, String url, String initialCfi) {
+    final readerUrl = WebUri(generateUrl(
+      url,
+      _rendererRecoveryCfi ?? initialCfi,
+      cssBookKey: cssBookKey,
+      // Only EPUB is positively known to skip PDF.js; every other
+      // container keeps the previous "preload it" behaviour.
+      docFormat: widget.book.filePath.toLowerCase().endsWith('.epub')
+          ? 'epub'
+          : 'pdf',
+      backgroundColor: backgroundColor,
+      textColor: textColor,
+      isDarkMode: Theme.of(context).brightness == Brightness.dark,
+      verticalPageInsets: _verticalGeometry.toJson(),
+      selectionSafeInsets: _selectionSafeInsets,
+      verticalPageChrome: _webVerticalChrome,
+    ));
     // Books with publisher scripts can reach parent APIs on some WebViews.
     // Only bind the capture bridge to the original script-disabled reader.
     final canBindPageCurl = !Prefs().enableJsForEpub &&
@@ -3412,27 +3428,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
       builder: (onGone) => InAppWebView(
         onRenderProcessGone: onGone,
         webViewEnvironment: webViewEnvironment,
-        initialUrlRequest: URLRequest(
-          url: WebUri(
-            generateUrl(
-              url,
-              _rendererRecoveryCfi ?? initialCfi,
-              cssBookKey: cssBookKey,
-              // Only EPUB is positively known to skip PDF.js; every other
-              // container keeps the previous "preload it" behaviour.
-              docFormat:
-                  widget.book.filePath.toLowerCase().endsWith('.epub')
-                      ? 'epub'
-                      : 'pdf',
-              backgroundColor: backgroundColor,
-              textColor: textColor,
-              isDarkMode: Theme.of(context).brightness == Brightness.dark,
-              verticalPageInsets: _verticalGeometry.toJson(),
-              selectionSafeInsets: _selectionSafeInsets,
-              verticalPageChrome: _webVerticalChrome,
-            ),
-          ),
-        ),
+        initialUrlRequest: URLRequest(url: readerUrl),
         initialSettings: initialSettings,
         contextMenu: contextMenu,
         onLoadStart: (_, __) => _pageCurlNavigation++,

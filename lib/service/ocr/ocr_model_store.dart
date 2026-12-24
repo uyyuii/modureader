@@ -118,9 +118,6 @@ class OcrModelStore {
     final spec = model.files[file];
     if (spec == null) throw ArgumentError.value(file, 'file');
     final absolute = Uri.parse(spec.$1).hasScheme;
-    if (model == OcrModels.manga && source == OcrDownloadSource.gitee) {
-      return 'https://gitee.com/sobranie2406/modu-models/releases/download/manga-ocr-v1/$file';
-    }
     return source == OcrDownloadSource.gitee
         ? '$mirrorBase/${model.id}-${model.revision}-${absolute ? file : spec.$1.split('/').last}'
         : absolute
@@ -218,13 +215,8 @@ class OcrModelStore {
         final partial = File('$path.part');
         try {
           final base = downloadUrl(entry.key, source);
-          final split = model == OcrModels.manga &&
-              source == OcrDownloadSource.gitee &&
-              entry.key == 'decoder.onnx';
           const limit = 64 * 1024 * 1024;
-          final parts = split
-              ? [('$base.part-01', limit), ('$base.part-02', spec.$2 - limit)]
-              : [(base, spec.$2)];
+          final parts = [(base, spec.$2)];
           // Own the handle: IOSink.addStream closes it on stream errors,
           // so a second close can hide the original network failure.
           final output = await partial.open(mode: FileMode.write);
