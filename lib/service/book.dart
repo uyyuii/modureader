@@ -1,7 +1,5 @@
 import 'package:anx_reader/service/book_player/epub_toc_settings.dart';
 import 'package:anx_reader/models/custom_css_profile.dart';
-import 'package:anx_reader/widgets/bookshelf/book_import_picker.dart';
-import 'package:anx_reader/service/book_local_sources.dart';
 import 'package:anx_reader/service/book_import_source.dart';
 import 'package:anx_reader/utils/get_path/get_temp_dir.dart';
 import 'package:anx_reader/utils/app_motion.dart';
