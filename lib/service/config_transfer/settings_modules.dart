@@ -9,7 +9,7 @@ bottomNavigatorShowRemote bottomNavigatorShowStatistics bottomNavigatorShowAI so
 bookshelfGridColumns bookshelfGridRows hideLegacyImport recentReadFirstWhenFileNameSort recentReadWindowDays
 coverMaxWidth coverMaxHeight coverJpegQuality coverMinCompressBytes''',
   'reading':
-      '''readStyle readTheme hideStatusBar readerFullscreen autoHideBottomBar
+      '''readStyle readTheme nightReadTheme hideStatusBar readerFullscreen autoHideBottomBar
 awakeTime dailyCheckInMinutes pageTurningType pageTurnStyle readingRules chapterSplitCustomRules
 chapterSplitSelectedRuleId autoAdjustReadingTheme readingNightMode volumeKeyTurnPage
 keyboardShortcutTurnPage readerShortcuts swapPageTurnArea tapOnlyPageTurn continuousScroll scrollAutoAlign longPressSelectParagraph scrollPagePercent showMenuOnHover showActionLabels eInkRefreshPages

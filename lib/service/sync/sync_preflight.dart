@@ -15,6 +15,12 @@ bool isTemporarySyncError(Object error) {
     return true;
   }
   if (error is! DioException) return false;
+  // Dio wraps a connection closed before the response headers as unknown.
+  if (error.type == DioExceptionType.unknown && error.response == null) {
+    return error.error is HttpException ||
+        error.error is SocketException ||
+        error.error is TimeoutException;
+  }
   if ([
     DioExceptionType.connectionError,
     DioExceptionType.connectionTimeout,

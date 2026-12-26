@@ -36,6 +36,9 @@ import 'package:anx_reader/main.dart';
 import 'package:anx_reader/models/ai_quick_prompt_chip.dart';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/models/book_note.dart';
+import 'package:anx_reader/models/bookmark.dart';
+import 'package:anx_reader/providers/bookmark.dart';
+import 'package:anx_reader/widgets/book_notes/book_notes_list.dart';
 import 'package:anx_reader/models/unified_query.dart';
 import 'package:anx_reader/models/read_theme.dart';
 import 'package:anx_reader/page/book_detail.dart';
@@ -320,17 +323,22 @@ class ReadingPageState extends ConsumerState<ReadingPage>
               sendImmediate: false,
               forcePopup: true)
           : null,
-      onBookmark: (anchor, text) async {
+      onBookmark: (anchor, text, percentage, edit) async {
         final now = DateTime.now();
-        await bookNoteDao.save(BookNote(
-            bookId: player.book.id,
-            content: text,
-            cfi: anchor.encode(),
-            chapter: reflowReader?.chapter ?? '',
-            type: 'bookmark',
-            color: '000000',
-            createTime: now,
-            updateTime: now));
+        final bookmark = await ref
+            .read(bookmarkProvider(player.book.id).notifier)
+            .addBookmark(BookmarkModel(
+                bookId: player.book.id,
+                content: text,
+                cfi: anchor.encode(),
+                chapter: reflowReader?.chapter ?? '',
+                percentage: percentage,
+                createTime: now,
+                updateTime: now));
+        if (mounted) {
+          BookNotesList.bookmarkSaved(context, ref, player.book, bookmark,
+              edit: edit);
+        }
       },
       readerActions: [
         IconButton(
@@ -1403,6 +1411,11 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     }
   }
 
+  void _openBookImages() {
+    hideBottomBar();
+    epubPlayerKey.currentState?.openBookImages();
+  }
+
   void _openBookDetails() {
     Navigator.push(
         context,
@@ -1879,14 +1892,16 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     // Route changes (including dialogs), AI panels and settings must release
     // native keys; none of these depend on the WebView's Flutter focus node.
     _updatePageKeys();
-    void bookmarkAction() {
+    void bookmarkAction({bool edit = false}) {
       if (isReflowActive) {
-        unawaited(reflowReader?.readerAction('bookmark'));
-      } else if (_bookmarkExists.value) {
-        epubPlayerKey.currentState
-            ?.removeAnnotation(epubPlayerKey.currentState!.bookmarkCfi);
+        unawaited(
+            reflowReader?.readerAction(edit ? 'editBookmark' : 'bookmark'));
+      } else if (!edit && _bookmarkExists.value) {
+        epubPlayerKey.currentState?.removeAnnotation(
+            epubPlayerKey.currentState!.bookmarkCfi,
+            bookmark: true);
       } else {
-        epubPlayerKey.currentState?.addBookmarkHere();
+        epubPlayerKey.currentState?.addBookmarkHere(edit: edit);
       }
     }
 
@@ -1980,6 +1995,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                                       ReaderTopAction.bookmark: bookmarkAction,
                                       ReaderTopAction.copy: _copyChapterContent,
                                       ReaderTopAction.details: _openBookDetails,
+                                      ReaderTopAction.gallery: _openBookImages,
                                     },
                                     buttons: {
                                       if (AnxPlatform.isMobile &&
@@ -2053,6 +2069,8 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                                                 tooltip: L10n.of(context)
                                                     .readingPageBookmark,
                                                 onPressed: bookmarkAction,
+                                                onLongPress: () =>
+                                                    bookmarkAction(edit: true),
                                                 icon: !isReflowActive &&
                                                         bookmarkExists
                                                     ? const Icon(Icons.bookmark)
@@ -2071,6 +2089,14 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                                         icon: const Icon(Icons.info_outline),
                                         onPressed: _openBookDetails,
                                       ),
+                                      if (documentPlayer?.supportsBookImages ==
+                                          true)
+                                        ReaderTopAction.gallery: IconButton(
+                                          tooltip: ReaderTopAction.gallery
+                                              .label(context),
+                                          icon: ReaderTopAction.gallery.icon,
+                                          onPressed: _openBookImages,
+                                        ),
                                     })
                               ],
                             )),

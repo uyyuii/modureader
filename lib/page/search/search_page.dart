@@ -3,6 +3,7 @@ import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'dart:async';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/l10n/modu_strings.dart';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/models/search_note_group.dart';
 import 'package:anx_reader/providers/search.dart';
@@ -41,6 +42,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       ref.read(searchQueryProvider.notifier).state = '';
+      // Shelf search starts with books and notes; note searches skip books.
+      final shelf = !widget.notesOnly && widget.bookId == null;
+      ref.read(searchScopeProvider.notifier).state = SearchScope(
+        books: shelf,
+        notes: true,
+      );
       FocusScope.of(context).requestFocus(_focusNode);
     });
   }
@@ -70,6 +77,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   Widget build(BuildContext context) {
     final query = ref.watch(searchQueryProvider);
     final asyncResult = ref.watch(searchResultProvider(widget.bookId));
+    final scope = ref.watch(searchScopeProvider);
+    // In-book search is always notes-only, so the shelf scope bar is hidden.
+    final showScopeBar = !widget.notesOnly && widget.bookId == null;
+    final hintText = _searchHint(context, scope, showScopeBar, widget.notesOnly);
 
     var appBar = AppBar(
       forceMaterialTransparency: true,
@@ -80,11 +91,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           controller: _controller,
           focusNode: _focusNode,
           decoration: InputDecoration(
-            hintText: widget.notesOnly
-                ? (Localizations.localeOf(context).languageCode == 'zh'
-                    ? '搜索笔记：摘录、批注、章节'
-                    : 'Search notes: excerpts, comments, chapters')
-                : L10n.of(context).searchBooksOrNotes,
+            hintText: hintText,
             prefixIcon: const Icon(Icons.search),
             suffixIcon: _controller.text.isEmpty
                 ? null
@@ -103,11 +110,37 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           },
         ),
       ),
+      bottom: showScopeBar
+          ? PreferredSize(
+              preferredSize: const Size.fromHeight(52),
+              child: _SearchScopeBar(
+                scope: scope,
+                onChanged: (update) =>
+                    ref.read(searchScopeProvider.notifier).update(update),
+              ),
+            )
+          : null,
     );
 
-    return Scaffold(
-      appBar: appBar,
-      body: asyncResult.when(
+    Widget results() {
+      if (showScopeBar && scope.isEmpty) {
+        return Center(
+          child: Text(
+            ModuStrings.text(context, '请至少选择「书籍」或「笔记」',
+                'Select Books or Notes'),
+            key: const ValueKey('search-scope-empty'),
+            textAlign: TextAlign.center,
+          ),
+        );
+      }
+      if (query.trim().isEmpty) {
+        return Center(
+          child: Text(
+            L10n.of(context).startTypingToSearch,
+          ),
+        );
+      }
+      return asyncResult.when(
         data: (result) {
           if (query.trim().isEmpty) {
             return Center(
@@ -122,15 +155,18 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               child: Column(
                 spacing: 24,
                 children: [
-                  if (!widget.notesOnly)
+                  if (!showScopeBar ? !widget.notesOnly : scope.books)
                     _SearchResult(
                         title: L10n.of(context).books,
                         empty: result.books.isEmpty,
                         child: _SearchBookResult(books: result.books)),
-                  _SearchResult(
-                      title: L10n.of(context).notes,
-                      empty: result.noteGroups.isEmpty,
-                      child: _SearchNoteResult(group: result.noteGroups)),
+                  if (!showScopeBar || scope.notes)
+                    _SearchResult(
+                        title: scope.bookmarksOnly
+                            ? L10n.of(context).readingBookmark
+                            : L10n.of(context).notes,
+                        empty: result.noteGroups.isEmpty,
+                        child: _SearchNoteResult(group: result.noteGroups)),
                 ],
               ),
             ),
@@ -141,9 +177,83 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         error: (error, stack) {
           return errorHandler(error);
         },
+      );
+    }
+
+    return Scaffold(
+      appBar: appBar,
+      body: results(),
+    );
+  }
+}
+
+class _SearchScopeBar extends StatelessWidget {
+  const _SearchScopeBar({required this.scope, required this.onChanged});
+
+  final SearchScope scope;
+  final void Function(SearchScope Function(SearchScope current)) onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = L10n.of(context);
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(
+        children: [
+          FilterChip(
+            key: const ValueKey('search-scope-books'),
+            selected: scope.books && !scope.bookmarksOnly,
+            label: Text(l10n.books),
+            onSelected: (value) =>
+                onChanged((current) => current.copyWith(books: value)),
+          ),
+          const SizedBox(width: 8),
+          FilterChip(
+            key: const ValueKey('search-scope-notes'),
+            selected: scope.notes && !scope.bookmarksOnly,
+            label: Text(l10n.notes),
+            onSelected: (value) =>
+                onChanged((current) => current.copyWith(notes: value)),
+          ),
+          const SizedBox(width: 8),
+          FilterChip(
+            key: const ValueKey('search-scope-bookmarks'),
+            selected: scope.bookmarksOnly,
+            label: Text(l10n.readingBookmark),
+            onSelected: (value) => onChanged((_) => value
+                ? const SearchScope(books: false, bookmarksOnly: true)
+                : const SearchScope()),
+          ),
+        ],
       ),
     );
   }
+}
+
+/// Hint follows the selected sources so the field never promises books while
+/// only notes are being searched.
+String _searchHint(
+    BuildContext context, SearchScope scope, bool showScopeBar, bool notesOnly) {
+  if (!showScopeBar) {
+    return ModuStrings.text(
+        context, '搜索笔记：摘录、批注、章节', 'Search notes: excerpts, comments, chapters');
+  }
+  if (scope.bookmarksOnly) {
+    return ModuStrings.text(
+        context, '搜索书签、备注或章节', 'Search bookmarks, notes or chapters');
+  }
+  if (scope.isEmpty) {
+    return ModuStrings.text(context, '请选择搜索范围', 'Select a search scope');
+  }
+  if (!scope.books) {
+    return ModuStrings.text(
+        context, '搜索笔记：摘录、批注、章节', 'Search notes: excerpts, comments, chapters');
+  }
+  if (!scope.notes) {
+    return ModuStrings.text(context, '搜索书名、作者', 'Search titles and authors');
+  }
+  return L10n.of(context).searchBooksOrNotes;
 }
 
 class _SearchResult extends ConsumerWidget {

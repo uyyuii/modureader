@@ -1,4 +1,5 @@
 import 'package:anx_reader/dao/book.dart';
+import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/dao/book_note.dart';
 import 'package:anx_reader/models/book_note.dart';
 import 'package:anx_reader/models/search_note_group.dart';
@@ -13,15 +14,23 @@ class SearchRepository {
     DateTime? from,
     DateTime? to,
     int? limit,
+    bool includeBooks = true,
+    bool includeNotes = true,
+    bool bookmarksOnly = false,
   }) async {
     final query = keyword.trim();
     if (query.isEmpty) {
       return SearchResultData.empty;
     }
 
-    final books = await bookDao.searchBooks(query);
+    final books =
+        includeBooks ? await bookDao.searchBooks(query) : const <Book>[];
+    if (!includeNotes) {
+      return SearchResultData(books: books, noteGroups: const []);
+    }
     final notes = await bookNoteDao.searchBookNotesAdvanced(
       keyword: query,
+      types: bookmarksOnly ? const ['bookmark'] : null,
       bookId: bookId,
       from: from,
       to: to,

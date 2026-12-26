@@ -1,3 +1,4 @@
+import 'package:anx_reader/service/book_player/epub_toc_settings.dart';
 import 'dart:convert';
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
@@ -150,7 +151,11 @@ String generateUrl(
     'codeHighlightTheme': stylePrefs.codeHighlightTheme.code,
   };
 
+  final toc =
+      cssBookKey == null ? null : EpubTocSettings(Prefs().prefs, cssBookKey);
   Map<String, dynamic> readingRules = {
+    if (toc != null) 'epubTocMode': toc.mode,
+    if (toc?.detected != null) 'epubTocLanguage': toc!.detected,
     'convertChineseMode': Prefs().readingRules.convertChineseMode.name,
     'bionicReadingMode': Prefs().readingRules.bionicReading,
   };

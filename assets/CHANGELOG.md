@@ -1,10 +1,42 @@
 # Modu changelog
 
-Latest stable: **1.3.50+10217**. Updated 2026-12-24.
+Latest stable: **1.3.51+10218**. Updated 2026-12-26.
 
 [Settings](../docs/SETTINGS.md) · [中文设置指南](../docs/SETTINGS_zh.md) · [Published releases](https://github.com/sobranie2406/modureader/releases)
 
 Older sections retain their original version scope; they are not current acceptance reports.
+
+## 1.3.51
+
+### English
+
+- Feat(reader): Detect the EPUB table-of-contents language on import from book metadata and body text, prefer the built-in TOC, and generate chapter entries from headings when it is missing or partial, covering English number words, Roman numerals and simplified or traditional Chinese.
+- Feat(reader): Add per-book TOC recognition settings on the book detail page to use automatic detection, the built-in TOC only, or rebuild from Chinese or English chapter headings; changes apply when reopening the book.
+- Feat(notes): Add bookmark notes and 11 color categories for PDF and EPUB bookmarks, with long-press editing and color filtering in the bookmark list.
+- Feat(search): Search bookmark text, notes and chapter titles within a book, and filter global search results to bookmarks only.
+- Feat(reader): Store separate night background and text colors with a one-tap restore to defaults, supporting per-book appearance and scheduled switching while keeping the daytime background image.
+- Feat(reader): Add "Locate in text" on long-press or right-click in the image viewer, returning to the selected occurrence when the same image appears multiple times.
+- Feat(reader): Open all images of an EPUB, MOBI, AZW3 or FB2 book from the reading menu's "More" and the top toolbar, loading thumbnails on demand.
+- Feat(reader): Choose right-to-left page turning per book for single-page PDF and scanned books so taps, swipes and page-turn animations run in the same direction.
+- Fix(sync): Automatically retry the pre-sync check when the network is interrupted, fixing WebDAV synchronization with services such as Koofr.
+- Fix(sync): Tell apart empty files, web pages returned by mistake and checksum mismatches when downloading cloud books, each with its own guidance.
+- Fix(reader): Keep unlinked group headings and their children when navigating the EPUB table of contents, fix missed foreign-language chapters, and locate multiple chapters inside the same file correctly.
+- Fix(reader): Restore pure black in OLED night mode when no custom night background is set, while keeping user-chosen colors unchanged.
+
+### 简体中文
+
+- Feat(reader): 导入 EPUB 时根据书籍语言信息和正文判断目录语言，优先使用书内目录，缺失或不全时按章节标题生成，支持英文数字词、罗马数字和简繁中文。
+- Feat(reader): 书籍详情新增「目录识别」，可按书选择自动识别、仅用书内目录或按中文、英文章节重建，重新打开本书后生效。
+- Feat(notes): PDF 和 EPUB 书签支持备注和 11 种颜色分类，长按书签可编辑备注，书签列表可按颜色筛选。
+- Feat(search): 可在本书内搜索书签文字、备注和章节标题，全局搜索也可单独查看书签结果。
+- Feat(reader): 夜间背景和文字颜色可单独设置并支持一键恢复默认，兼容本书独立样式和定时切换，同时保留白天背景图片。
+- Feat(reader): 大图查看时长按或右键选择「在正文中定位」，同一张图多次出现时可回到所选的那一处。
+- Feat(reader): 阅读菜单「更多」和顶部工具栏可直接打开 EPUB、MOBI、AZW3、FB2 的全书图片，缩略图按需加载。
+- Feat(reader): PDF 和扫描书单页阅读可按书设置从右向左翻页，点击、滑动和翻页动画方向保持一致。
+- Fix(sync): WebDAV 同步前的检查遇到网络中断时自动重试，修复 Koofr 等服务的同步失败问题。
+- Fix(sync): 云端书籍下载区分空文件、误返回的网页和校验不一致，并分别给出相应处理提示。
+- Fix(reader): EPUB 目录跳转保留没有链接的分组标题及子目录，修复外文章节漏识别和同一文件内多个章节的定位问题。
+- Fix(reader): OLED 夜间模式在未自定义夜间背景时恢复纯黑，已设置的颜色保持不变。
 
 ## 1.3.50
 

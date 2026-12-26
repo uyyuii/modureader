@@ -39,7 +39,9 @@ class BookNoteTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final iconColor = Color(int.tryParse('0xaa${note.color}') ?? 0xaa555555);
+    final iconColor = note.color.isEmpty
+        ? Theme.of(context).colorScheme.onSurfaceVariant
+        : Color(int.tryParse('0xaa${note.color}') ?? 0xaa555555);
     final anchor = DocumentReflowAnchor.parse(note.cfi);
     final hasSnapshot = note.excerptSnapshot?.isNotEmpty == true;
     final imageOnly = hasSnapshot && note.content.trim().isEmpty;

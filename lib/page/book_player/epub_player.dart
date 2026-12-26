@@ -61,6 +61,7 @@ import 'package:anx_reader/page/reading_page.dart';
 import 'package:anx_reader/providers/book_list.dart';
 import 'package:anx_reader/providers/book_toc.dart';
 import 'package:anx_reader/providers/bookmark.dart';
+import 'package:anx_reader/widgets/book_notes/book_notes_list.dart';
 import 'package:anx_reader/providers/chapter_content_bridge.dart';
 import 'package:anx_reader/providers/current_reading.dart';
 import 'package:anx_reader/providers/sync_database_revision.dart';
@@ -499,6 +500,28 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
   bool get isImageEpub =>
       documentReadingMode.value == DocumentReadingMode.imageEpub;
   bool get supportsDocumentImages => documentReadingMode.value.hasDocumentMenu;
+  bool get supportsBookImages =>
+      !supportsDocumentImages &&
+      DocumentReadingMode.supportsImageBook(widget.book.filePath);
+
+  Future<void> openBookImages() async {
+    if (!mounted || !supportsBookImages) return;
+    if (!_readerReady) {
+      AnxToast.show(ModuStrings.text(
+          context, '请等待正文载入。', 'Wait for the book to load.'));
+      return;
+    }
+    try {
+      await webViewController.evaluateJavascript(
+          source: 'window.openBookImageGallery(); void 0;');
+    } catch (_) {
+      if (mounted) {
+        AnxToast.show(ModuStrings.text(context, '无法打开全书图片，请重试。',
+            'Could not open the gallery. Please retry.'));
+      }
+    }
+  }
+
   final einkRefresh = EinkRefresh();
   bool _einkReaderActive = false;
   bool _lastEinkMotionDisabled = Prefs().eInkMotionDisabled;
@@ -1007,8 +1030,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
 
   void changeTheme(ReadTheme readTheme) {
     if (!mounted) return;
-    if (Prefs().eInkMode ||
-        (stylePrefs.usesBookReadingStyle && Prefs().readingNightMode)) {
+    if (Prefs().eInkMode || Prefs().readingNightMode) {
       readTheme = readingThemeForDisplay(stylePrefs, isDarkMode: isDarkMode);
     }
     setState(() {
@@ -1335,22 +1357,8 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
     }
   }
 
-  void addBookmark(BookmarkModel bookmark) {
-    webViewController.evaluateJavascript(source: '''
-      addAnnotation({
-        id: ${bookmark.id},
-        type: 'bookmark',
-        value: '${bookmark.cfi}',
-        color: '#000000',
-        note: 'None',
-      })
-      ''');
-  }
-
-  void addBookmarkHere() {
-    webViewController.evaluateJavascript(source: '''
-      addBookmarkHere()
-      ''');
+  void addBookmarkHere({bool edit = false}) {
+    webViewController.evaluateJavascript(source: 'addBookmarkHere($edit)');
   }
 
   Future<void> _deletePlainMark(int id, String cfi) async {
@@ -1371,13 +1379,14 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
     }
   }
 
-  Future<void> removeAnnotation(String cfi) async {
+  Future<void> removeAnnotation(String cfi, {bool bookmark = false}) async {
     if (cfi.startsWith(DocumentReflowAnchor.prefix)) {
       await readingPageKey.currentState?.reflowReader?.refreshNotes();
       return;
     }
     final result = await webViewController.callAsyncJavaScript(
-        functionBody: 'await window.removeAnnotation(${jsonEncode(cfi)});');
+        functionBody:
+            'await window.removeAnnotation(${jsonEncode(cfi)}, $bookmark);');
     if (result?.error != null) {
       throw StateError('Annotation removal failed: ${result!.error}');
     }
@@ -1837,6 +1846,17 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
       // Only allow menu action, disable prev/next page turning
       if (action == PageTurningType.prev || action == PageTurningType.next) {
         return;
+      }
+    }
+
+    // Manga / right-to-left single page reading flips tap zones consistently
+    // with swipe direction and the page-turn animation.
+    final reverse = supportsDocumentImages && location['reverse'] == true;
+    if (reverse) {
+      if (action == PageTurningType.prev) {
+        action = PageTurningType.next;
+      } else if (action == PageTurningType.next) {
+        action = PageTurningType.prev;
       }
     }
 
@@ -2472,8 +2492,13 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
     controller.addJavaScriptHandler(
         handlerName: 'onSetToc',
         callback: (args) {
-          List<dynamic> t = args[0];
-          final toc = t.map((i) => TocItem.fromJson(i)).toList();
+          if (!mounted || args.isEmpty || args.first is! List) return;
+          final reading = ref.read(currentReadingProvider);
+          if (!reading.isReading || reading.book?.id != widget.book.id) return;
+          final toc = (args.first as List)
+              .whereType<Map>()
+              .map((item) => TocItem.fromJson(Map<String, dynamic>.from(item)))
+              .toList();
           ref.read(bookTocProvider.notifier).setToc(toc);
         });
     controller.addJavaScriptHandler(
@@ -2703,8 +2728,9 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
       callback: (args) async {
         if (!mounted || supportsDocumentImages) return;
         final payload = args[0];
-        final image = payload is String ? payload : payload['image'] as String;
+        final image = payload is String ? payload : payload['image'] as String?;
         final token = payload is Map ? payload['token'] : null;
+        if (image == null && token == null) return;
         try {
           await Navigator.push(
             context,
@@ -2724,6 +2750,16 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
                           throw StateError('Image index unavailable');
                         }
                         return ImageGalleryIndex.fromBridge(result.value);
+                      },
+                locateImage: token == null
+                    ? null
+                    : (index) async {
+                        final result = await controller.callAsyncJavaScript(
+                          functionBody:
+                              'return await window.goToBookImage(token, index);',
+                          arguments: {'token': token, 'index': index},
+                        );
+                        return result?.error == null && result?.value == true;
                       },
                 loadImage: (index) async {
                   final result = await controller.callAsyncJavaScript(
@@ -2776,13 +2812,17 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
         }
 
         if (remove) {
-          ref.read(bookmarkProvider(widget.book.id).notifier).removeBookmark(
+          await ref
+              .read(BookmarkProvider(widget.book.id).notifier)
+              .removeBookmark(
                 cfi: cfi,
               );
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).removeCurrentSnackBar();
           bookmarkCfi = '';
           bookmarkExists = false;
         } else {
-          BookmarkModel bookmark = await ref
+          final bookmark = await ref
               .read(BookmarkProvider(widget.book.id).notifier)
               .addBookmark(
                 BookmarkModel(
@@ -2797,9 +2837,13 @@ class EpubPlayerState extends ConsumerState<EpubPlayer> {
               );
           bookmarkCfi = cfi;
           bookmarkExists = true;
-          addBookmark(bookmark);
+          if (!mounted) return;
+          webViewController.evaluateJavascript(
+              source: 'addAnnotation(${jsonEncode(bookmark.toJson())})');
+          BookNotesList.bookmarkSaved(context, ref, widget.book, bookmark,
+              edit: args[0]['edit'] == true);
         }
-        widget.updateParent();
+        if (mounted) widget.updateParent();
       },
     );
     controller.addJavaScriptHandler(

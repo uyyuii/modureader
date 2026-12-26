@@ -455,6 +455,7 @@ class Prefs extends ChangeNotifier {
     'pageTurnStyle',
     'pageCurl',
     'readTheme',
+    'nightReadTheme',
     'autoAdjustReadingTheme',
     'bgimg',
     'bgimgFit',
@@ -823,9 +824,9 @@ class Prefs extends ChangeNotifier {
     _applyReadThemeFromActivePreset();
   }
 
-  /// Match the active canvas, including OLED black; preserve E-Ink colours.
+  /// Temporary reading modes must leave the saved day palette intact.
   void _applyReadThemeFromActivePreset() {
-    if (eInkMode) return;
+    if (eInkMode || readingNightMode) return;
     final preset = activeThemePreset;
     if (preset == null) return;
     final brightness = _effectiveBrightness;
@@ -1018,6 +1019,24 @@ class Prefs extends ChangeNotifier {
 
   void removeBookStyle() {
     _writeStyleValue('readStyle', null);
+    _instance.notifyListeners();
+  }
+
+  ReadTheme? get nightReadTheme {
+    final raw = _styleValue<String>('nightReadTheme');
+    if (raw == null) return null;
+    return ReadTheme.fromJson(raw);
+  }
+
+  set nightReadTheme(ReadTheme? theme) {
+    // Night colours are independent of the shared palette table and day image.
+    final colors = theme == null
+        ? null
+        : ReadTheme(
+            backgroundColor: theme.backgroundColor,
+            textColor: theme.textColor,
+            backgroundImagePath: '');
+    _writeStyleValue('nightReadTheme', colors?.toJson());
     _instance.notifyListeners();
   }
 

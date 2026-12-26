@@ -617,9 +617,10 @@ export class View extends HTMLElement {
   clearNavigationHistory() {
     this.history.clear(this.lastLocation?.cfi)
   }
-  async goTo(target, { recordHistory = true } = {}) {
+  async goTo(target, { recordHistory = true, anchor } = {}) {
     const resolved = this.resolveNavigation(target)
     if (!resolved) return
+    if (typeof anchor === 'function') resolved.anchor = anchor
     const previous = this.lastLocation?.cfi
     try {
       if (await this.renderer.goTo(resolved) === false) return

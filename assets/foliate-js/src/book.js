@@ -6,6 +6,7 @@ console.log('AnxUA', navigator.userAgent)
 import './view.js'
 import { applyTextFilters } from './text-filter.js'
 import { applyTextReplacements, clearTextReplacements } from './text-replace.js'
+import { reverseSinglePage } from './document-reading-options.js'
 import { BookImageGallery, imageDataUrl } from './image-gallery.js'
 import { applyReaderMotion, reducedReaderMotionCSS } from './reader-motion.js'
 import { detectDocumentReadingMode, resolveDocumentReadingMode } from './document-reading-mode.js'
@@ -364,6 +365,12 @@ const isFBZ = ({ name, type }) =>
   || name.endsWith('.fb2.zip') || name.endsWith('.fbz')
 
 const loadBook = async file => {
+  const epubOptions = {
+    importing,
+    inspect: importing && urlParams.get('inspectDocumentOnImport') === 'true',
+    mode: readingRules?.epubTocMode,
+    language: readingRules?.epubTocLanguage,
+  }
   let book
   if (typeof file === 'string') {
     isPdf = true
@@ -373,7 +380,7 @@ const loadBook = async file => {
   else if (file.isDirectory) {
     const loader = await makeDirectoryLoader(file)
     const { EPUB } = await import('./epub.js')
-    book = await new EPUB(loader).init()
+    book = await new EPUB(loader).init(epubOptions)
   }
   else if (!file.size) throw new Error('File not found')
   else if (await isZip(file)) {
@@ -388,7 +395,7 @@ const loadBook = async file => {
       const blob = await loader.loadBlob((entry ?? entries[0]).filename)
       book = await makeFB2(blob)
     } else {
-      book = await new EPUB(loader).init()
+      book = await new EPUB(loader).init(epubOptions)
     }
   }
   else if (await isPDF(file)) {
@@ -1136,13 +1143,18 @@ class Reader {
         const image = await imageDataUrl(await fetch(img.src).then(r => r.blob()))
         const section = view.renderer?.getContents()?.find(item => item.doc === img.ownerDocument)?.index
         const ordinal = [...img.ownerDocument.querySelectorAll('img')].indexOf(img)
-        this.imageGallery?.close()
-        const token = this.imageGalleryToken = (this.imageGalleryToken ?? 0) + 1
-        this.imageGallery = Number.isInteger(section) && ordinal >= 0
-          ? new BookImageGallery(view.book, section, ordinal) : null
-        callFlutter('onImageClick', { image, token })
+        this.openImageGallery(view, image, section, ordinal)
       } catch (error) { console.warn('Image preview failed', error) }
     })
+  }
+
+  openImageGallery(view, image = null, section, ordinal) {
+    if (view.scannedImageDocument) return
+    this.imageGallery?.close()
+    const token = this.imageGalleryToken = (this.imageGalleryToken ?? 0) + 1
+    this.imageGallery = image == null || (Number.isInteger(section) && ordinal >= 0)
+      ? new BookImageGallery(view.book, section, ordinal) : null
+    callFlutter('onImageClick', { image, token: this.imageGallery ? token : null })
   }
 
   closeFootnote() {
@@ -1193,12 +1205,13 @@ class Reader {
 
     // A color/type change replaces the same mark; it must not leave another
     // copy that create-overlay can paint again after the mark was deleted.
+    const bookmark = annotation.type === 'bookmark'
     const list = (this.annotations.get(spineCode) ?? [])
-      .filter(item => item.value !== value)
+      .filter(item => item.value !== value || (item.type === 'bookmark') !== bookmark)
     list.push(annotation)
     this.annotations.set(spineCode, list)
 
-    this.annotationsByValue.set(value, annotation)
+    this.annotationsByValue.set(bookmark ? 'bookmark:' + value : value, annotation)
 
     if (annotation.type === 'bookmark') {
       if (this.#checkBookmark(annotation)) {
@@ -1259,24 +1272,25 @@ class Reader {
     }
   }
 
-  async removeAnnotation(cfi) {
-    const annotation = this.annotationsByValue.get(cfi)
+  async removeAnnotation(cfi, bookmark = false) {
+    const key = bookmark ? 'bookmark:' + cfi : cfi
+    const annotation = this.annotationsByValue.get(key)
     if (!annotation) return
     const { value } = annotation
     const spineCode = (parseInt(value.split('/')[2], 10) - 2) / 2
 
     // Keep the registry on rendering failure so a retry can still locate and
     // remove the visible mark, even if its database row has already gone.
-    await this.view.addAnnotation(annotation, true)
+    if (!bookmark) await this.view.addAnnotation(annotation, true)
     const list = this.annotations.get(spineCode)
     if (list) {
       // Also clear duplicates created by older versions of addAnnotation.
-      const remaining = list.filter(item => item.value !== value)
+      const remaining = list.filter(item => item.value !== value || (item.type === 'bookmark') !== bookmark)
       if (remaining.length) this.annotations.set(spineCode, remaining)
       else this.annotations.delete(spineCode)
     }
 
-    this.annotationsByValue.delete(value)
+    this.annotationsByValue.delete(key)
 
     if (annotation.type === 'bookmark' && this.#checkBookmark(annotation)) {
       this.#hideBookmarkIcon()
@@ -1437,7 +1451,7 @@ class Reader {
 
     const coordinatesX = x / window.innerWidth
     const coordinatesY = y / window.innerHeight
-    onClickView(coordinatesX, coordinatesY)
+    onClickView(coordinatesX, coordinatesY, this.view.renderer)
   }
 
   get index() {
@@ -1748,9 +1762,9 @@ class Reader {
     }
   }
 
-  handleBookmark = (remove) => {
+  handleBookmark = (remove, edit = false) => {
     const location = this.view.lastLocation
-    const cfi = remove ? this.#bookmarkInfo.cfi : location?.cfi
+    const cfi = remove || (edit && this.#bookmarkInfo.exists) ? this.#bookmarkInfo.cfi : location?.cfi
     if (!cfi) return
     const start = location?.range?.startContainer
     let content = (start?.data ?? start?.innerText ?? '').trim()
@@ -1760,7 +1774,7 @@ class Reader {
     const percentage = location?.fraction ?? 0
 
     callFlutter('handleBookmark', {
-      remove,
+      remove, edit,
       detail: {
         cfi,
         content,
@@ -1772,7 +1786,7 @@ class Reader {
 
   get toc() {
     const sectionFractions = this.view.getSectionFractions()
-    const currentHref = this.view.lastLocation?.tocItem?.href.split('#')[0] ?? 'Not Found'
+    const currentHref = this.view.lastLocation?.tocItem?.href?.split('#')[0] ?? 'Not Found'
     let currentChapterIndex = sectionFractions.findIndex(s => s.href === currentHref)
     if (currentChapterIndex === -1) {
       currentChapterIndex = 0;
@@ -2046,7 +2060,13 @@ const onRelocated = (currentInfo) => {
 
 const onAnnotationClick = (annotation) => callFlutter('onAnnotationClick', annotation)
 
-const onClickView = (x, y) => callFlutter('onClick', { x, y })
+const onClickView = async (x, y, renderer) => {
+  const reverse = renderer?.pdfReading === true && reverseSinglePage(renderer.pdfView)
+  try {
+    if (await callFlutter('onReaderTap', { x, y }) === true) return
+  } catch { /* Older hosts keep the existing tap action. */ }
+  return callFlutter('onClick', { x, y, reverse })
+}
 
 const onExternalLink = (link) => callFlutter('onExternalLink', link)
 
@@ -2323,10 +2343,13 @@ window.onNativeReaderLongPress = () => {
     smartSelectionDocuments.get(doc)?.nativeLongPress?.();
 }
 
+window.openBookImageGallery = () => reader.openImageGallery(reader.view)
 window.bookImageGalleryIndex = token => token === reader.imageGalleryToken
   ? reader.imageGallery?.index() : null
 window.bookImageGalleryImage = (token, index) => token === reader.imageGalleryToken
   ? reader.imageGallery?.image(index) : null
+window.goToBookImage = (token, index) => token === reader.imageGalleryToken
+  ? reader.imageGallery?.locate(reader.view, index) ?? false : false
 window.closeBookImageGallery = token => {
   if (token === reader.imageGalleryToken) {
     reader.imageGallery?.close()
@@ -2352,9 +2375,9 @@ window.setQuickMarkEnabled = (enabled, color, showMenu = false) => {
 
 window.addAnnotation = (annotation) => reader.addAnnotation(annotation)
 
-window.addBookmarkHere = () => reader.handleBookmark(false)
+window.addBookmarkHere = edit => reader.handleBookmark(false, edit)
 
-window.removeAnnotation = (cfi) => reader.removeAnnotation(cfi)
+window.removeAnnotation = (cfi, bookmark) => reader.removeAnnotation(cfi, bookmark)
 
 window.prevSection = () => reader.view.renderer.prevSection()
 

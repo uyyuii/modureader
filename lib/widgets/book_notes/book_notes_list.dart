@@ -1,3 +1,7 @@
+import 'package:anx_reader/widgets/book_notes/bookmark_colors.dart';
+import 'package:anx_reader/l10n/modu_strings.dart';
+import 'package:anx_reader/providers/bookmark.dart';
+import 'package:anx_reader/providers/search.dart';
 import 'package:anx_reader/page/search/search_page.dart';
 import 'package:anx_reader/utils/app_motion.dart';
 import 'package:anx_reader/constants/note_annotations.dart';
@@ -120,7 +124,8 @@ class BookNotesList extends ConsumerWidget {
                 if (player != null) {
                   for (final note in notesToDelete) {
                     if (note.cfi.isNotEmpty) {
-                      player.removeAnnotation(note.cfi);
+                      player.removeAnnotation(note.cfi,
+                          bookmark: note.type == 'bookmark');
                     }
                   }
                 }
@@ -421,7 +426,7 @@ class BookNotesList extends ConsumerWidget {
           backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         ),
         SlidableAction(
-          onPressed: (context) => _editBookNote(context, ref, bookNote),
+          onPressed: (context) => editBookNote(context, ref, book, bookNote),
           icon: Icons.edit,
           label: L10n.of(context).commonEdit,
           backgroundColor: Theme.of(context).scaffoldBackgroundColor,
@@ -430,7 +435,31 @@ class BookNotesList extends ConsumerWidget {
     );
   }
 
-  void _editBookNote(BuildContext context, WidgetRef ref, BookNote bookNote) {
+  static void bookmarkSaved(
+      BuildContext context, WidgetRef ref, Book book, BookNote note,
+      {required bool edit}) {
+    ref.invalidate(bookNotesControllerProvider(book));
+    ref.invalidate(searchResultProvider);
+    void open() {
+      if (context.mounted) editBookNote(context, ref, book, note);
+    }
+
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.removeCurrentSnackBar();
+    if (edit) {
+      open();
+    } else {
+      messenger.showSnackBar(SnackBar(
+        content: Text(ModuStrings.text(context, '已添加书签', 'Bookmark added')),
+        action:
+            SnackBarAction(label: L10n.of(context).commonEdit, onPressed: open),
+      ));
+    }
+  }
+
+  static void editBookNote(
+      BuildContext context, WidgetRef ref, Book book, BookNote bookNote) {
+    final bookmark = bookNote.type == 'bookmark';
     String currentType = bookNote.type;
     String currentColor = bookNote.color;
     String? currentNote = bookNote.readerNote;
@@ -447,6 +476,7 @@ class BookNotesList extends ConsumerWidget {
         return StatefulBuilder(
           builder: (context, setState) {
             return AlertDialog(
+              title: bookmark ? Text(L10n.of(context).readingBookmark) : null,
               content: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -472,58 +502,68 @@ class BookNotesList extends ConsumerWidget {
                               },
                               child: Text(
                                 bookNote.content,
+                                maxLines: bookmark ? 3 : null,
+                                overflow:
+                                    bookmark ? TextOverflow.ellipsis : null,
                                 style: const TextStyle(
                                   fontSize: 16,
                                 ),
                               ),
                             ),
                     ),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          Row(
-                            children: notesType.map((type) {
-                              return IconButton(
-                                icon: Icon(
-                                  type.icon,
-                                  color: currentType == type.type
-                                      ? Theme.of(context).colorScheme.primary
-                                      : Colors.grey,
-                                ),
-                                onPressed: () {
-                                  setState(() {
-                                    currentType = type.type;
-                                  });
-                                },
-                              );
-                            }).toList(),
-                          ),
-                          Row(
-                            children: notesColors.map((color) {
-                              return IconButton(
-                                icon: Icon(
-                                  currentColor == color
-                                      ? EvaIcons.checkmark_circle_2
-                                      : Icons.circle,
-                                  color: Color(int.parse('0x99$color')),
-                                  size: 30,
-                                ),
-                                onPressed: () {
-                                  setState(() {
-                                    currentColor = color;
-                                  });
-                                },
-                              );
-                            }).toList(),
-                          ),
-                        ],
+                    if (bookmark)
+                      BookmarkColors(
+                          value: currentColor,
+                          onChanged: (color) =>
+                              setState(() => currentColor = color))
+                    else
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            Row(
+                              children: notesType.map((type) {
+                                return IconButton(
+                                  icon: Icon(
+                                    type.icon,
+                                    color: currentType == type.type
+                                        ? Theme.of(context).colorScheme.primary
+                                        : Colors.grey,
+                                  ),
+                                  onPressed: () {
+                                    setState(() {
+                                      currentType = type.type;
+                                    });
+                                  },
+                                );
+                              }).toList(),
+                            ),
+                            Row(
+                              children: notesColors.map((color) {
+                                return IconButton(
+                                  icon: Icon(
+                                    currentColor == color
+                                        ? EvaIcons.checkmark_circle_2
+                                        : Icons.circle,
+                                    color: Color(int.parse('0x99$color')),
+                                    size: 30,
+                                  ),
+                                  onPressed: () {
+                                    setState(() {
+                                      currentColor = color;
+                                    });
+                                  },
+                                );
+                              }).toList(),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
                       child: TextField(
                         controller: noteController,
+                        autofocus: bookmark,
                         decoration: InputDecoration(
                           border: const OutlineInputBorder(),
                           hintText: L10n.of(context).contextMenuAddNoteTips,
@@ -555,9 +595,19 @@ class BookNotesList extends ConsumerWidget {
                       updateTime: DateTime.now(),
                     )..inheritVersion(bookNote);
                     try {
-                      await ref
-                          .read(bookNotesControllerProvider(book).notifier)
-                          .updateNote(updatedNote);
+                      if (bookmark) {
+                        await bookNoteDao.updateBookNoteById(updatedNote);
+                        if (!context.mounted) return;
+                        final container =
+                            ProviderScope.containerOf(context, listen: false);
+                        container.invalidate(bookmarkProvider(book.id));
+                        container.invalidate(bookNotesControllerProvider(book));
+                        container.invalidate(searchResultProvider);
+                      } else {
+                        await ref
+                            .read(bookNotesControllerProvider(book).notifier)
+                            .updateNote(updatedNote);
+                      }
                       if (context.mounted) Navigator.of(context).pop();
                     } on NoteConflictException {
                       if (!context.mounted) return;

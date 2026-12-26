@@ -3,7 +3,7 @@ import { bookFrameSandbox } from './frame-script-policy.js'
 import { adjacentPanel, readingRegions, restoredPanel, layoutSignature,
     validateReadingLayout, resolveReadingRegions } from './pdf-reading-layout.js'
 import { normalizePdfView, pdfViewport, panPdfViewport } from './pdf-reading-viewport.js'
-import { normalizeDocumentDisplay, attachDocumentGestures } from './document-reading-options.js'
+import { normalizeDocumentDisplay, attachDocumentGestures, reverseSinglePage } from './document-reading-options.js'
 import { PdfScrollReader } from './pdf-scroll-reader.js'
 import { PdfRenderBudget } from './pdf-render-budget.js'
 import { attachPdfZoomInput } from './pdf-zoom-input.js'
@@ -361,6 +361,24 @@ export class FixedLayout extends HTMLElement {
             }
         }, { passive: false, capture: true })
     }
+    #slidePdfPage(frame, page, panel, previous) {
+        if (!previous?.animate || !this.readerActive || this.#pdfView.mode !== 'single' ||
+            !this.hasAttribute('animated') || globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+        const step = Math.sign(page - this.#pdfPage || panel - this.#pdfPanel)
+        const offset = step * (reverseSinglePage(this.#pdfView) ? -1 : 1) * this.getBoundingClientRect().width
+        if (!offset) return
+        // Keep the decoded page behind the incoming frame until the slide ends.
+        // Do not wait for animation before accepting the next turn.
+        const shift = x => ({ transform: `translate3d(${x}px,0,0)` })
+        const timing = { duration: 180, easing: 'ease-out' }
+        Object.assign(previous.style, { position: 'absolute', pointerEvents: 'none' })
+        previous.inert = true
+        const exit = previous.animate([shift(0), shift(-offset)], { ...timing, fill: 'forwards' })
+        exit.onfinish = exit.oncancel = () => previous.remove()
+        Object.assign(frame.element.style, { position: '', visibility: '' })
+        frame.element.animate([shift(offset), shift(0)], timing)
+        return previous
+    }
     async #showPdfPanel(page, panel, reason, anchor, center) {
         if (this.#destroyed || page < 0 || page >= this.book.sections.length) return false
         this.#pdfScroll?.flushPosition()
@@ -454,10 +472,12 @@ export class FixedLayout extends HTMLElement {
             frame.iframe.contentDocument.pdfRegion = true
             this.#pdfScroll?.destroy()
             this.#pdfScroll = null
+            const outgoing = reason === 'page'
+                ? this.#slidePdfPage(frame, page, panel, this.#center?.element) : null
             // Reparenting an iframe reloads its browsing context. Leave the
             // candidate in place and remove only the previously visible frames.
             for (const child of [...this.#root.children])
-                if (child !== frame.element) child.remove()
+                if (child !== outgoing && child !== frame.element) child.remove()
             Object.assign(frame.element.style, { position: '', visibility: '' })
             this.#left = this.#right = null
             this.#center = frame
@@ -466,9 +486,17 @@ export class FixedLayout extends HTMLElement {
             this.#pdfPanel = panel
             this.#pdfFallback = fallback
             this.#pdfCenter = center
-            this.#releasePdfUrl()
+            const oldUrl = this.#pdfUrl, oldDetail = this.#pdfDetailUrl
             this.#pdfUrl = url
             url = null
+            if (outgoing) {
+                // Keep the previous page's bitmap decodable until its slide ends.
+                setTimeout(() => {
+                    if (oldUrl) URL.revokeObjectURL(oldUrl)
+                    if (oldDetail) URL.revokeObjectURL(oldDetail)
+                }, 260)
+                this.#pdfDetailUrl = null
+            } else this.#releasePdfUrl()
             this.#render()
             this.#attachPdfPan(frame.iframe.contentDocument)
             attachDocumentGestures(frame.iframe.contentDocument,
@@ -568,7 +596,8 @@ export class FixedLayout extends HTMLElement {
             justify-content: center;
             align-items: center;
             position: relative;
-        }`
+        }
+        :host([animated]) { overflow: hidden; }`
         if (typeof CSSStyleSheet === 'function' &&
             typeof CSSStyleSheet.prototype.replaceSync === 'function' &&
             'adoptedStyleSheets' in this.#root) {
